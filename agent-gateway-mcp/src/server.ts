@@ -68,9 +68,9 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
     .max(200)
     .describe("Absolute paths of files or directories to review. Must be inside the allowed directories; secrets such as .env and ~/.ssh are always refused.");
 
-  const run = async (req: Parameters<typeof runCrossReview>[0]) => {
+  const run = async (req: Parameters<typeof runCrossReview>[0], signal: AbortSignal) => {
     try {
-      return result(await runCrossReview(req, deps));
+      return result(await runCrossReview(req, deps, signal));
     } catch (error) {
       return failure(error);
     }
@@ -103,7 +103,7 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
       outputSchema: CrossReviewOutputShape,
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
-    async (args) =>
+    async (args, { signal }) =>
       run({
         mode: "review",
         kind: args.kind,
@@ -113,7 +113,7 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
         agents: args.agents,
         reviewers: args.reviewers,
         timeoutSec: args.timeoutSec,
-      }),
+      }, signal),
   );
 
   server.registerTool(
@@ -134,7 +134,7 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
       outputSchema: CrossReviewOutputShape,
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
-    async (args) =>
+    async (args, { signal }) =>
       run({
         mode: "cross_check",
         paths: args.paths ?? [],
@@ -144,7 +144,7 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
         agents: args.agents,
         reviewers: args.reviewers,
         timeoutSec: args.timeoutSec,
-      }),
+      }, signal),
   );
 
   registerReview("review");
@@ -166,9 +166,9 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
       },
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     },
-    async (req) => {
+    async (req, { signal }) => {
       try {
-        return result(await runDelegate(req, deps, writableRoots));
+        return result(await runDelegate(req, deps, writableRoots, signal));
       } catch (error) {
         return failure(error);
       }

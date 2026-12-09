@@ -8,6 +8,7 @@ export interface RunOptions {
   env: NodeJS.ProcessEnv;
   stdin?: string;
   timeoutMs: number;
+  signal?: AbortSignal;
   /** Bytes kept per stream; the rest is dropped. */
   maxOutputBytes?: number;
 }
@@ -46,6 +47,7 @@ function killTree(pid: number | undefined, sig: NodeJS.Signals): void {
 export function runProcess(opts: RunOptions): Promise<RunResult> {
   const max = opts.maxOutputBytes ?? 5_000_000;
   return new Promise((resolve, reject) => {
+    opts.signal?.throwIfAborted();
     const child = spawn(opts.bin, opts.args, {
       cwd: opts.cwd,
       env: opts.env,
@@ -70,18 +72,32 @@ export function runProcess(opts: RunOptions): Promise<RunResult> {
     });
 
     let killTimer: NodeJS.Timeout | undefined;
-    const timer = setTimeout(() => {
-      timedOut = true;
+    const stop = () => {
+      if (killTimer !== undefined) return;
       killTree(child.pid, "SIGTERM");
       killTimer = setTimeout(() => killTree(child.pid, "SIGKILL"), KILL_GRACE_MS);
+    };
+    const timer = setTimeout(() => {
+      timedOut = true;
+      stop();
     }, opts.timeoutMs);
+    opts.signal?.addEventListener("abort", stop, { once: true });
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      clearTimeout(killTimer);
+      opts.signal?.removeEventListener("abort", stop);
+      // The CLI can exit on SIGTERM before its descendants do.
+      if (killTimer !== undefined && process.platform !== "win32") killTree(child.pid, "SIGKILL");
+    };
 
     child.on("error", (e: NodeJS.ErrnoException) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
-      clearTimeout(killTimer);
-      if (e.code === "ENOENT") {
+      cleanup();
+      if (opts.signal?.aborted) {
+        reject(opts.signal.reason);
+      } else if (e.code === "ENOENT") {
         reject(new SpawnError(`Command not found: ${opts.bin}. Install it or set its absolute path in the server config.`));
       } else {
         reject(new SpawnError(`Failed to start ${opts.bin}: ${e.message}`));
@@ -91,8 +107,11 @@ export function runProcess(opts: RunOptions): Promise<RunResult> {
     child.on("close", (code, signal) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
-      clearTimeout(killTimer);
+      cleanup();
+      if (opts.signal?.aborted) {
+        reject(opts.signal.reason);
+        return;
+      }
       resolve({
         code,
         signal,

@@ -23,7 +23,7 @@ Claude Code や Claude Desktop から Codex と Antigravity に作業を依頼�
 
 `antigravity-opus` は Antigravity のサブスクリプション枠（`agy usage` の「Claude and GPT models」）で Claude Opus 5.5 を動かし、Claude 側の使用量を使わずに作業を委譲するためのプロファイルです。`review` と `cross_check` には参加しません。agy のモデル ID は effort の接尾辞を持ち、`--effort` と食い違うと agy が実行を拒否するため、起動時に `AGY_OPUS_MODEL` と `AGY_OPUS_EFFORT` の整合性を確認します。`status` は `agy models` にそのモデルがあるかも確認します。
 
-レビューとクロスチェックの既定は両方です。委譲の既定は Codex の `read-only` です。同じエージェントは同時に1件だけ実行し、後から来た依頼はエラーにせず順番待ちします。Claude の別セッション（別プロセス）との間でも、`AGENT_GATEWAY_LOCK_DIR` のロックで順番を揃えます。待ち時間はタイムアウトに含めません。ロックの持ち主が終了していれば引き継ぎ、相手の実行が上限（1800 秒）を超えても空かなければロックなしで実行します。使用量は CodexBar で確認してください。
+レビューとクロスチェックの既定は両方です。委譲の既定は Codex の `read-only` です。同じエージェントの依頼はプロセス内で順番に実行し、別プロセス間では `AGENT_GATEWAY_LOCK_DIR` のロックで調整します。待ち時間はエージェントの実行タイムアウトに含めません。MCPクライアントがキャンセルを通知すると、待機中の依頼は破棄し、実行中のCLIは終了します。書き込み委譲はロックを取得できなければ再試行可能なエラーを返し、読み取り専用の依頼はロックなしで続行できます。ロックに記録されたプロセスが終了済みなら回復します。使用量は CodexBar で確認してください。
 
 ### 認証と権限
 

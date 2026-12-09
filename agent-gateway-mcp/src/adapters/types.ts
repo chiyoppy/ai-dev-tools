@@ -8,6 +8,7 @@ interface TaskContext {
   prompt: string;
   workDir: string;
   timeoutMs: number;
+  signal?: AbortSignal;
 }
 
 export type AgentTask = TaskContext & (

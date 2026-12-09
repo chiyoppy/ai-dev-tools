@@ -4,6 +4,7 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { AgentLock } from "../src/agentLock.js";
 import { loadConfig } from "../src/config.js";
 import { runCrossReview } from "../src/orchestrator.js";
 import { createServer } from "../src/server.js";
@@ -175,6 +176,48 @@ describe("delegation", () => {
     expect(write.isError).toBe(true);
     const review = await client.callTool({ name: "review", arguments: { paths: [file], agents: ["antigravity-opus"] } });
     expect(review.isError).toBe(true);
+  });
+
+  it("does not start a queued write after the MCP caller times out", async () => {
+    const lockDir = path.join(tmp, "cancel-locks");
+    const target = await fs.mkdtemp(path.join(root, "cancel-workspace-"));
+    const client = await connect(env({ AGENT_GATEWAY_LOCK_DIR: lockDir, AGENT_GATEWAY_WRITABLE_ROOTS: target }));
+    let release!: () => void;
+    let entered!: () => void;
+    const hold = new Promise<void>((resolve) => { release = resolve; });
+    const locked = new Promise<void>((resolve) => { entered = resolve; });
+    const active = new AgentLock(lockDir).run("codex", 1_000, async () => {
+      entered();
+      await hold;
+    }, { required: true });
+
+    try {
+      await locked;
+      const args = { task: "Write a test artifact.", permission: "workspace-write", workspace: target };
+      await expect(client.callTool({ name: "delegate", arguments: args }, undefined, { timeout: 100 }))
+        .rejects.toThrow(/timed? ?out|timeout/i);
+      release();
+      await active;
+
+      // A subsequent request through the same queue must complete without the cancelled write.
+      const read = await client.callTool({ name: "delegate", arguments: { task: "Summarize the file.", paths: [file] } });
+      expect(read.structuredContent).toMatchObject({ status: "ok" });
+      await expect(fs.access(path.join(target, "changed.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      release();
+      await active;
+    }
+  });
+
+  it("returns a retryable error without writing when the lock directory is unavailable", async () => {
+    const target = await fs.mkdtemp(path.join(root, "lock-failure-workspace-"));
+    const client = await connect(env({ AGENT_GATEWAY_LOCK_DIR: file, AGENT_GATEWAY_WRITABLE_ROOTS: target }));
+    const result = await client.callTool({
+      name: "delegate",
+      arguments: { task: "Write a test artifact.", permission: "workspace-write", workspace: target },
+    });
+    expect(result.structuredContent).toMatchObject({ status: "error", error: expect.stringContaining("Retry") });
+    await expect(fs.access(path.join(target, "changed.txt"))).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("requires a separately enabled workspace, exact root and compatible adapter", async () => {

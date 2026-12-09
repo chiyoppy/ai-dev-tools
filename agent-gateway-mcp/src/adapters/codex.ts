@@ -46,7 +46,7 @@ export class CodexAdapter extends CliAdapter implements AgentAdapter {
       await fs.writeFile(schemaFile, JSON.stringify(MODEL_OUTPUT_JSON_SCHEMA));
       args.push("--output-schema", schemaFile);
     }
-    const res = await this.run({ args: [...args, "-"], cwd: task.workDir, stdin: task.prompt, timeoutMs: task.timeoutMs });
+    const res = await this.run({ args: [...args, "-"], cwd: task.workDir, stdin: task.prompt, timeoutMs: task.timeoutMs, signal: task.signal });
     if (res.timedOut) {
       throw new ReviewerError(`Codex timed out after ${Math.round(task.timeoutMs / 1000)}s`, "timeout");
     }

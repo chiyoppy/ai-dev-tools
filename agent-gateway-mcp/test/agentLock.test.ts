@@ -31,7 +31,7 @@ function tracker() {
 
 describe("AgentLock", () => {
   it("runs one task per agent at a time in arrival order, and others in parallel", async () => {
-    const lock = new AgentLock(dir, 60_000);
+    const lock = new AgentLock(dir);
     const t = tracker();
     const other = tracker();
     const results = await Promise.all([
@@ -46,7 +46,7 @@ describe("AgentLock", () => {
   });
 
   it("keeps the queue moving when a task fails", async () => {
-    const lock = new AgentLock(dir, 60_000);
+    const lock = new AgentLock(dir);
     const failed = lock.run("codex", 5_000, async () => { throw new Error("boom"); });
     const next = lock.run("codex", 5_000, async () => "ok");
     await expect(failed).rejects.toThrow("boom");
@@ -56,8 +56,8 @@ describe("AgentLock", () => {
   it("serializes across instances (separate processes) through the lock directory", async () => {
     const t = tracker();
     await Promise.all([
-      new AgentLock(dir, 60_000).run("codex", 5_000, t.task(1, 60)),
-      new AgentLock(dir, 60_000).run("codex", 5_000, t.task(2, 60)),
+      new AgentLock(dir).run("codex", 5_000, t.task(1, 60)),
+      new AgentLock(dir).run("codex", 5_000, t.task(2, 60)),
     ]);
     expect(t.peak()).toBe(1);
   });
@@ -66,13 +66,46 @@ describe("AgentLock", () => {
     await fs.mkdir(path.join(dir, "codex.lock"));
     await fs.writeFile(path.join(dir, "codex.lock", "pid"), "999999999");
     const started = Date.now();
-    await expect(new AgentLock(dir, 60_000).run("codex", 5_000, async () => "ok")).resolves.toBe("ok");
+    await expect(new AgentLock(dir).run("codex", 5_000, async () => "ok")).resolves.toBe("ok");
     expect(Date.now() - started).toBeLessThan(2_000);
   });
 
   it("goes ahead without the lock after waiting waitMs", async () => {
     await fs.mkdir(path.join(dir, "codex.lock"));
     await fs.writeFile(path.join(dir, "codex.lock", "pid"), String(process.pid));
-    await expect(new AgentLock(dir, 60_000).run("codex", 300, async () => "ok")).resolves.toBe("ok");
+    await expect(new AgentLock(dir).run("codex", 300, async () => "ok")).resolves.toBe("ok");
+  });
+
+  it("fails closed for required locks that are busy or unavailable", async () => {
+    const lockPath = path.join(dir, "codex.lock");
+    await fs.mkdir(lockPath);
+    await fs.writeFile(path.join(lockPath, "pid"), String(process.pid));
+    const task = () => { throw new Error("Task must not start"); };
+
+    await expect(new AgentLock(dir).run("codex", 25, task, { required: true }))
+      .rejects.toThrow("Agent lock wait timed out");
+    const unavailable = path.join(dir, "file");
+    await fs.writeFile(unavailable, "occupied");
+    await expect(new AgentLock(unavailable).run("codex", 25, task, { required: true }))
+      .rejects.toThrow("Agent lock directory is unavailable");
+  });
+
+  it("removes a cancelled waiter without letting the next task overtake the active one", async () => {
+    const lock = new AgentLock(dir);
+    const controller = new AbortController();
+    const t = tracker();
+    let release!: () => void;
+    const barrier = new Promise<void>((resolve) => { release = resolve; });
+    const running = lock.run("codex", 1_000, () => barrier);
+    const cancelled = lock.run("codex", 1_000, t.task(1), { signal: controller.signal });
+    const rejected = expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
+    controller.abort();
+    await rejected;
+    const next = lock.run("codex", 1_000, t.task(2));
+    await sleep(50);
+    expect(t.order).toEqual([]);
+    release();
+    await Promise.all([running, next]);
+    expect(t.order).toEqual([2]);
   });
 });

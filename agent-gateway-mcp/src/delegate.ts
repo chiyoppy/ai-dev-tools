@@ -13,7 +13,8 @@ export interface DelegateRequest {
   timeoutSec?: number;
 }
 
-export async function runDelegate(req: DelegateRequest, deps: Deps, writableRoots: readonly string[]) {
+export async function runDelegate(req: DelegateRequest, deps: Deps, writableRoots: readonly string[], signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const agent = deps.registry.get(req.agent ?? deps.registry.defaultDelegate);
   const permission = req.permission ?? "read-only";
   if (!agent.permissions.includes(permission)) throw new Error(`${agent.id} does not support ${permission}`);
@@ -56,8 +57,8 @@ export async function runDelegate(req: DelegateRequest, deps: Deps, writableRoot
   try {
     const timeoutMs = req.timeoutSec ? req.timeoutSec * 1000 : deps.config.defaultTimeoutMs;
     const outcome = await deps.registry.execute(agent, workspace
-      ? { kind: "delegate", permission: "workspace-write", workspace, deniedPaths: deps.deniedPaths, prompt, timeoutMs }
-      : { kind: "delegate", permission: "read-only", prompt, timeoutMs });
+      ? { kind: "delegate", permission: "workspace-write", workspace, deniedPaths: deps.deniedPaths, prompt, timeoutMs, signal }
+      : { kind: "delegate", permission: "read-only", prompt, timeoutMs, signal });
     if (!("response" in outcome)) throw new ReviewerError("The adapter did not return a delegation result.");
     return { agent: agent.id, permission, model: agent.model, status: "ok", durationMs: Date.now() - started, response: outcome.response, error: null, skipped };
   } catch (error) {

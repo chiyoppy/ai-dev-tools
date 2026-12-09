@@ -38,7 +38,7 @@ export class AgentRegistry {
   private readonly statusChecks = new Map<AgentId, ReturnType<AgentAdapter["status"]>>();
 
   constructor(config: Config, env: NodeJS.ProcessEnv) {
-    this.lock = new AgentLock(config.lockDir, MAX_TASK_MS * 2 + 5_000);
+    this.lock = new AgentLock(config.lockDir);
     this.profiles = [
       {
         id: "codex", reviewer: "codex", provider: "openai", model: config.codexModel, effort: config.codexEffort,
@@ -76,9 +76,12 @@ export class AgentRegistry {
     if (!profile.permissions.includes(task.permission)) {
       throw new Error(`${profile.id} does not support ${task.permission}`);
     }
-    // A task in another process may run up to MAX_TASK_MS; after that, go ahead without the lock.
-    return this.lock.run(profile.id, MAX_TASK_MS + 10_000,
-      () => this.inScratch((workDir) => profile.adapter.execute({ ...task, workDir })));
+    return this.lock.run(
+      profile.id,
+      MAX_TASK_MS + 10_000,
+      () => this.inScratch((workDir) => profile.adapter.execute({ ...task, workDir })),
+      { required: task.permission === "workspace-write", signal: task.signal },
+    );
   }
 
   async status(profile: AgentProfile) {

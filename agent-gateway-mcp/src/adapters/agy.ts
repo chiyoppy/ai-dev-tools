@@ -98,6 +98,7 @@ export class AgyAdapter extends CliAdapter implements AgentAdapter {
       cwd: ctx.workDir,
       stdin: AgyAdapter.stdinMessage(ctx.prompt),
       timeoutMs: ctx.timeoutMs,
+      signal: ctx.signal,
     });
 
     if (res.timedOut) {

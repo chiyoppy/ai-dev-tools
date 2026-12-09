@@ -60,9 +60,9 @@ export function compareFindings(codex: ReviewerResult | undefined, gemini: Revie
   };
 }
 
-async function runOne(profile: AgentProfile & { reviewer: ReviewerName }, prompt: string, timeoutMs: number, deps: Deps): Promise<ReviewerResult> {
+async function runOne(profile: AgentProfile & { reviewer: ReviewerName }, prompt: string, timeoutMs: number, deps: Deps, signal?: AbortSignal): Promise<ReviewerResult> {
   const started = Date.now();
-  const result = await deps.registry.execute(profile, { kind: "review", prompt, timeoutMs, permission: "read-only" });
+  const result = await deps.registry.execute(profile, { kind: "review", prompt, timeoutMs, permission: "read-only", signal });
   if (!("output" in result)) throw new ReviewerError("The adapter did not return a review report.");
   const { output } = result;
   return {
@@ -77,7 +77,8 @@ async function runOne(profile: AgentProfile & { reviewer: ReviewerName }, prompt
   };
 }
 
-export async function runCrossReview(req: CrossReviewRequest, deps: Deps): Promise<CrossReviewOutput> {
+export async function runCrossReview(req: CrossReviewRequest, deps: Deps, signal?: AbortSignal): Promise<CrossReviewOutput> {
+  signal?.throwIfAborted();
   const { config } = deps;
   const hasStandaloneClaim = req.mode === "cross_check" && Boolean(req.claim?.trim()) && req.paths.length === 0;
   if (!hasStandaloneClaim && req.paths.length === 0 && !req.diff?.trim()) {
@@ -103,7 +104,7 @@ export async function runCrossReview(req: CrossReviewRequest, deps: Deps): Promi
   const startedAt = Date.now();
   const finishedAt: number[] = [];
   const settled = await Promise.allSettled(
-    active.map((r, i) => runOne(r, prompt(r), timeoutMs, deps).finally(() => (finishedAt[i] = Date.now()))),
+    active.map((r, i) => runOne(r, prompt(r), timeoutMs, deps, signal).finally(() => (finishedAt[i] = Date.now()))),
   );
 
   const results: ReviewerResult[] = settled.map((s, i) => {
