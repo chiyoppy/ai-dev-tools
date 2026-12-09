@@ -1,0 +1,77 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+export interface Config {
+  allowedRoots: string[];
+  writableRoots: string[];
+  deniedPaths: string[];
+  codexBin: string;
+  codexModel: string;
+  codexEffort: string;
+  agyBin: string;
+  agyModel?: string;
+  agyEffort?: string;
+  agySandbox: boolean;
+  agyJsonSchema: boolean;
+  legacyTools: boolean;
+  defaultTimeoutMs: number;
+  maxFiles: number;
+  maxFileBytes: number;
+  maxTotalBytes: number;
+}
+
+function expandHome(value: string): string {
+  if (value === "~") return os.homedir();
+  return value.startsWith("~/") ? path.join(os.homedir(), value.slice(2)) : value;
+}
+
+function roots(value: string | undefined): string[] {
+  return (value ?? "").split(path.delimiter).map((part) => part.trim()).filter(Boolean)
+    .map((part) => path.resolve(expandHome(part)));
+}
+
+function positiveInt(value: string | undefined, name: string, fallback: number): number {
+  if (!value?.trim()) return fallback;
+  const number = Number(value);
+  if (!Number.isSafeInteger(number) || number <= 0) throw new Error(`${name} must be a positive integer`);
+  return number;
+}
+
+function enabled(value: string | undefined, fallback: boolean): boolean {
+  return value?.trim() ? ["1", "true", "yes", "on"].includes(value.trim().toLowerCase()) : fallback;
+}
+
+function effort(value: string | undefined, name: string, fallback: string): string {
+  const result = value?.trim().toLowerCase() || fallback;
+  if (!["none", "minimal", "low", "medium", "high", "xhigh", "max", "default"].includes(result)) {
+    throw new Error(`${name} has an unsupported reasoning effort`);
+  }
+  return result;
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const gateway = (key: string) => env[`AGENT_GATEWAY_${key}`] ?? env[`CROSS_REVIEW_${key}`];
+  const defaultAgyBin = path.join(env.HOME?.trim() || os.homedir(), ".local", "bin", "agy");
+  const agyModel = env.AGY_MODEL?.trim() || "gemini-4-neon-high";
+  const agyEffort = effort(env.AGY_EFFORT, "AGY_EFFORT", "high");
+  const codexEffort = effort(env.CODEX_EFFORT, "CODEX_EFFORT", "medium");
+  return {
+    allowedRoots: roots(gateway("ALLOWED_ROOTS")),
+    writableRoots: roots(env.AGENT_GATEWAY_WRITABLE_ROOTS),
+    deniedPaths: roots(env.AGENT_GATEWAY_DENIED_PATHS),
+    codexBin: env.CODEX_BIN?.trim() ? expandHome(env.CODEX_BIN.trim()) : "codex",
+    codexModel: env.CODEX_MODEL?.trim() || "gpt-6.2-sol",
+    codexEffort,
+    agyBin: env.AGY_BIN?.trim() ? expandHome(env.AGY_BIN.trim()) : fs.existsSync(defaultAgyBin) ? defaultAgyBin : "agy",
+    agyModel: agyModel.toLowerCase() === "default" ? undefined : agyModel,
+    agyEffort: agyEffort === "default" ? undefined : agyEffort,
+    agySandbox: enabled(env.AGY_SANDBOX, false),
+    agyJsonSchema: enabled(env.AGY_JSON_SCHEMA, true),
+    legacyTools: enabled(env.AGENT_GATEWAY_LEGACY_TOOLS, true),
+    defaultTimeoutMs: Math.min(1800, positiveInt(gateway("TIMEOUT_SEC"), "AGENT_GATEWAY_TIMEOUT_SEC", 300)) * 1000,
+    maxFiles: positiveInt(gateway("MAX_FILES"), "AGENT_GATEWAY_MAX_FILES", 50),
+    maxFileBytes: positiveInt(gateway("MAX_FILE_BYTES"), "AGENT_GATEWAY_MAX_FILE_BYTES", 200_000),
+    maxTotalBytes: positiveInt(gateway("MAX_TOTAL_BYTES"), "AGENT_GATEWAY_MAX_TOTAL_BYTES", 1_000_000),
+  };
+}

@@ -1,0 +1,98 @@
+# Agent Gateway MCP
+
+Claude Code や Claude Desktop から Codex と Antigravity に作業を依頼するローカル MCP サーバーです。Node.js 20.11 以上と、`--ignore-user-config` およびカスタム権限プロファイルに対応した Codex CLI が必要です。Codex CLI 0.175.0 と Antigravity CLI 1.5.27 のフラグを前提にしています。
+
+## ツール
+
+| ツール | 用途 | 主な引数 |
+| --- | --- | --- |
+| `review` | 並列レビュー。`code`、`design`、`test_plan` の既存の基準を適用し、指摘と判定を比較する | `paths`、`kind`、`diff`、`instructions`、`agents` |
+| `cross_check` | 分析、原因仮説、修正案を個別に検証する | `claim`、`paths`、`diff`、`question`、`agents` |
+| `delegate` | 1つのエージェントへ調査、実装、修正、テストを委譲する | `task`、`agent`、`permission`、`workspace`、`paths` |
+| `status` | 既定プロファイル、CLIと接続の状態、読み書きの許可範囲を確認する | なし |
+
+`review` と `cross_check` は既存の `results`、`comparison`、`files`、`skipped` を返します。一方のエージェントが失敗しても、他方の結果は利用できます。diff のみを `review` する場合は `paths: []` を指定します。`cross_check` はパスや diff を省略して仮説だけを渡せます。`timeoutSec` は 10〜1800 秒を指定できます。
+
+## Agent Registry
+
+| ID | 既定モデル | Effort | 対応する権限 |
+| --- | --- | --- | --- |
+| `codex` | `gpt-6.2-sol` | `medium` | `read-only`、`workspace-write` |
+| `antigravity` | `gemini-4-neon-high` | `high` | `read-only` |
+
+レビューとクロスチェックの既定は両方です。委譲の既定は Codex の `read-only` です。各サーバープロセスでは、エージェントごとに同時に1件を実行できます。使用量は CodexBar で確認してください。
+
+### 認証と権限
+
+- `codex login` で ChatGPT に、`agy` で Google AI サブスクリプションを利用する Google アカウントにサインインします。各 CLI が保持する認証を使用します。
+- 読み取り専用のタスクは作業用の空ディレクトリで実行します。ゲートウェイが許可されたファイルを実パスで検証し、サイズ制限と秘密情報の除外・マスキングを適用してプロンプトに渡します。Codex はシェル、MCP、Web 検索を無効化し、Antigravity は Plan モードでファイル、シェル、MCP、URL の操作を拒否します。
+- 書き込み委譲では、`workspace` の実パスが `AGENT_GATEWAY_WRITABLE_ROOTS` の要素と一致し、かつ読み取り許可範囲に入っている必要があります。Codex の権限プロファイルが、そのチェックアウトと実行用ディレクトリへの書き込みを許可し、コマンドのネットワークと追加承認を無効化します。既知の認証ファイルや `.git` はアクセス拒否の対象です。未分類の秘密情報は専用チェックアウトから除くか、`AGENT_GATEWAY_DENIED_PATHS` に指定してください。タイムアウト時は実行済みの変更がディスクに残り得ます。
+- `status` は Codex の ChatGPT ログイン状態を確認します。Antigravity は CLI とモデル一覧の取得可否を確認し、ログイン状態は `authentication: "unverified"` と報告します。
+
+```json
+{
+  "task": "キャッシュの更新処理を修正し、既存テストを実行する",
+  "agent": "codex",
+  "permission": "workspace-write",
+  "workspace": "/Users/you/Projects/isolated-checkout"
+}
+```
+
+## インストールと既存登録の移行
+
+```sh
+cd agent-gateway-mcp
+npm ci
+npm run build
+npm run migrate:mcp -- --dry-run
+npm run migrate:mcp
+```
+
+移行スクリプトは Claude Code のユーザー設定、標準の macOS Claude Desktop 設定、このリポジトリの `.mcp.json` を確認します。別の設定ファイルは `npm run migrate:mcp -- /absolute/path/to/config.json` で指定できます。旧登録名と実行パスを更新し、読み取り許可とモデルの設定を引き継ぎます。変更前の設定ファイルはバックアップします。Claude を終了してから移行し、完了後に再起動してください。
+
+`cross_review` と `cross_review_status` は移行期間中のエイリアスです。`reviewers: ["codex", "gemini"]` と従来の `CROSS_REVIEW_*` の読み取り設定も受け付けます。MCP クライアントの名前空間付き参照は `mcp__agent-gateway-mcp__review` などの新しい名前に更新してください。移行後は `AGENT_GATEWAY_LEGACY_TOOLS=false` で旧ツール名を無効にできます。
+
+### Claude Code へ新規登録
+
+```sh
+claude mcp add agent-gateway-mcp --scope user \
+  -e AGENT_GATEWAY_ALLOWED_ROOTS="$HOME/Projects" \
+  -e CODEX_BIN="$(command -v codex)" \
+  -e AGY_BIN="$(command -v agy)" \
+  -- "$(command -v node)" "$PWD/dist/index.js"
+```
+
+### Claude Desktop へ新規登録
+
+`~/Library/Application Support/Claude/claude_desktop_config.json` の `mcpServers` に追加します。
+
+```json
+{
+  "mcpServers": {
+    "agent-gateway-mcp": {
+      "command": "/opt/homebrew/bin/node",
+      "args": ["/Users/you/Projects/ai-dev-tools/agent-gateway-mcp/dist/index.js"],
+      "env": {
+        "AGENT_GATEWAY_ALLOWED_ROOTS": "/Users/you/Projects",
+        "CODEX_BIN": "/opt/homebrew/bin/codex",
+        "AGY_BIN": "/Users/you/.local/bin/agy"
+      }
+    }
+  }
+}
+```
+
+### 設定
+
+| 環境変数 | 既定値 |
+| --- | --- |
+| `AGENT_GATEWAY_ALLOWED_ROOTS` / `AGENT_GATEWAY_WRITABLE_ROOTS` | 空。パスは macOS/Linux でコロン区切り |
+| `AGENT_GATEWAY_DENIED_PATHS` | 空。追加で拒否するパスをコロン区切りで指定 |
+| `AGENT_GATEWAY_TIMEOUT_SEC` | 300 |
+| `AGENT_GATEWAY_MAX_FILES` / `AGENT_GATEWAY_MAX_FILE_BYTES` / `AGENT_GATEWAY_MAX_TOTAL_BYTES` | 50 / 200,000 / 1,000,000 |
+| `CODEX_MODEL` / `CODEX_EFFORT` | `gpt-6.2-sol` / `medium` |
+| `AGY_MODEL` / `AGY_EFFORT` | `gemini-4-neon-high` / `high` |
+| `AGY_JSON_SCHEMA` / `AGY_SANDBOX` | `true` / `false`。追加の端末サンドボックスはオプション |
+| `AGENT_GATEWAY_LEGACY_TOOLS` | `true` |
+
+移行後は `status` と、小さなファイルへの `review` を実行して接続を確認できます。

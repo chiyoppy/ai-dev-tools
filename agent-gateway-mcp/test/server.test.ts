@@ -1,0 +1,173 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { loadConfig } from "../src/config.js";
+import { runCrossReview } from "../src/orchestrator.js";
+import { createServer } from "../src/server.js";
+import type { CrossReviewOutput } from "../src/schema.js";
+
+const bin = new URL("./fixtures/bin/", import.meta.url).pathname;
+const secret = "synthetic-secret-from-env";
+let tmp: string;
+let root: string;
+let workspace: string;
+let file: string;
+let outsideLink: string;
+const clients: Client[] = [];
+
+beforeAll(async () => {
+  tmp = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "gateway-test-")));
+  root = path.join(tmp, "repo");
+  workspace = path.join(root, "checkout");
+  await fs.mkdir(workspace, { recursive: true });
+  file = path.join(root, "main.ts");
+  await fs.writeFile(file, `line1\nline2\nconst x = undefined.y;\n${secret}\n`);
+  await fs.writeFile(path.join(root, "id_ed25519"), "-----BEGIN OPENSSH PRIVATE KEY-----\nx\n-----END OPENSSH PRIVATE KEY-----\n");
+  await fs.writeFile(path.join(root, "gemini.env"), "legacy key");
+  outsideLink = path.join(root, "outside");
+  await fs.symlink(tmp, outsideLink);
+});
+
+afterAll(async () => {
+  await Promise.all(clients.map((client) => client.close()));
+  await fs.rm(tmp, { recursive: true, force: true });
+});
+
+function env(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  return {
+    PATH: process.env.PATH,
+    HOME: process.env.HOME,
+    OPENAI_API_KEY: secret,
+    GEMINI_API_KEY: secret,
+    AGENT_GATEWAY_ALLOWED_ROOTS: root,
+    CODEX_BIN: path.join(bin, "fake-codex.mjs"),
+    AGY_BIN: path.join(bin, "fake-agy.mjs"),
+    ...extra,
+  };
+}
+
+async function connect(options = env()) {
+  const { server } = await createServer({ config: loadConfig(options), env: options });
+  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "test", version: "0" });
+  clients.push(client);
+  await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+  return client;
+}
+
+describe("review gateway", () => {
+  it("lists the four tools and keeps the temporary aliases configurable", async () => {
+    for (const legacy of ["1", "0"]) {
+      const client = await connect(env({ AGENT_GATEWAY_LEGACY_TOOLS: legacy }));
+      const expected = ["cross_check", "delegate", "review", "status"];
+      if (legacy === "1") expected.push("cross_review", "cross_review_status");
+      expect((await client.listTools()).tools.map((tool) => tool.name).sort()).toEqual(expected.sort());
+    }
+  });
+
+  it("runs both default agents, compares reports and preserves compatibility", async () => {
+    const client = await connect();
+    for (const name of ["review", "cross_review"]) {
+      const response = await client.callTool({ name, arguments: { paths: [root] } });
+      expect(response.isError).toBeFalsy();
+      const out = response.structuredContent as CrossReviewOutput;
+      expect(out.files).toEqual([file]);
+      expect(out.results.map(({ status, model }) => ({ status, model }))).toEqual([
+        { status: "ok", model: "gpt-6.2-sol" }, { status: "ok", model: "gemini-4-neon-high" },
+      ]);
+      expect(out.comparison!.agreed).toHaveLength(1);
+      expect(out.comparison!.codexOnly.map((finding) => finding.title)).toEqual(["Codex only"]);
+      expect(out.comparison!.geminiOnly.map((finding) => finding.title)).toEqual(["Gemini only"]);
+      expect(out.comparison!.verdicts.agree).toBe(true);
+      expect(JSON.stringify(response)).not.toContain(secret);
+    }
+  });
+
+  it("accepts a claim without files and selects the requested agent", async () => {
+    const client = await connect();
+    const response = await client.callTool({ name: "cross_check", arguments: { claim: "Review this hypothesis.", agents: ["antigravity"] } });
+    const out = response.structuredContent as CrossReviewOutput;
+    expect(out.files).toEqual([]);
+    expect(out.results).toMatchObject([{ reviewer: "gemini", status: "ok" }, { reviewer: "codex", status: "skipped" }]);
+  });
+
+  it("refuses secret paths and paths outside allowed roots", async () => {
+    const client = await connect();
+    for (const refused of [path.join(root, ".env"), path.join(root, "gemini.env"), path.join(root, "id_ed25519"), "/etc/passwd"]) {
+      for (const name of ["review", "delegate"]) {
+        const response = await client.callTool({ name, arguments: { paths: [refused], ...(name === "delegate" ? { task: "Inspect." } : {}) } });
+        expect(response.isError, refused).toBe(true);
+      }
+    }
+  });
+
+  it.each([
+    ["fake-agy-nologin.mjs", "sign in"],
+    ["fake-agy-denied.mjs", "empty response"],
+  ])("retains a partial result when %s fails", async (fixture, hint) => {
+    const client = await connect(env({ AGY_BIN: path.join(bin, fixture) }));
+    const response = await client.callTool({ name: "review", arguments: { paths: [file] } });
+    const out = response.structuredContent as CrossReviewOutput;
+    expect(out.results[0]!.status).toBe("ok");
+    expect(out.results[1]).toMatchObject({ reviewer: "gemini", status: "error" });
+    expect(out.results[1]!.error).toContain(hint);
+    expect(out.comparison).toBeNull();
+  });
+
+  it("parses unstructured Antigravity output and accepts the legacy reviewer selector", async () => {
+    const client = await connect(env({ AGY_BIN: path.join(bin, "fake-agy-text.mjs"), AGY_JSON_SCHEMA: "0" }));
+    const response = await client.callTool({ name: "review", arguments: { paths: [file], reviewers: ["gemini"] } });
+    const out = response.structuredContent as CrossReviewOutput;
+    expect(out.results[0]).toMatchObject({ reviewer: "gemini", status: "ok" });
+    expect(out.results[0]!.findings).toHaveLength(2);
+  });
+
+  it("times out one agent and retains the other report", async () => {
+    const options = env({ CODEX_BIN: path.join(bin, "fake-codex-slow.mjs") });
+    const { deps } = await createServer({ config: loadConfig(options), env: options });
+    const out = await runCrossReview({ mode: "review", paths: [file], timeoutSec: 1 }, deps);
+    expect(out.results.map((item) => item.status)).toEqual(["timeout", "ok"]);
+  });
+
+  it("shows profile defaults and distinguishes auth verification from installation", async () => {
+    const client = await connect();
+    const response = await client.callTool({ name: "status", arguments: {} });
+    expect(response.structuredContent).toMatchObject({
+      defaultReview: ["codex", "antigravity"], writableRoots: [],
+      agents: [
+        { id: "codex", effort: "medium", connection: { authentication: "verified" } },
+        { id: "antigravity", effort: "high", connection: { authentication: "unverified" } },
+      ],
+    });
+    expect(JSON.stringify(response)).not.toContain(secret);
+  });
+});
+
+describe("delegation", () => {
+  it("defaults to read-only with either profile", async () => {
+    const client = await connect();
+    for (const agent of ["codex", "antigravity"]) {
+      const response = await client.callTool({ name: "delegate", arguments: { task: "Summarize the file.", paths: [file], agent } });
+      expect(response.structuredContent).toMatchObject({ agent, permission: "read-only", status: "ok" });
+    }
+  });
+
+  it("requires a separately enabled workspace, exact root and compatible adapter", async () => {
+    const disabled = await connect();
+    const enabled = await connect(env({ AGENT_GATEWAY_WRITABLE_ROOTS: workspace }));
+    const args = { task: "Write a test artifact.", permission: "workspace-write", workspace };
+    expect((await disabled.callTool({ name: "delegate", arguments: args })).isError).toBe(true);
+    for (const denied of [
+      { ...args, workspace: undefined }, { ...args, workspace: root }, { ...args, workspace: outsideLink },
+      { ...args, agent: "antigravity" }, { ...args, paths: [file] },
+    ]) {
+      expect((await enabled.callTool({ name: "delegate", arguments: denied })).isError).toBe(true);
+    }
+    expect((await enabled.callTool({ name: "delegate", arguments: args })).structuredContent)
+      .toMatchObject({ permission: "workspace-write", status: "ok" });
+    expect(await fs.readFile(path.join(workspace, "changed.txt"), "utf8")).toBe("delegated\n");
+  });
+});

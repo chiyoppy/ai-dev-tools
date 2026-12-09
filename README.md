@@ -1,7 +1,3 @@
 # ai-dev-tools
 
-AI を使った開発のための小さなツール集です。
-
-| ディレクトリ | 内容 |
-| --- | --- |
-| [`cross-review-mcp/`](cross-review-mcp/) | Claude から Codex と Gemini にコードレビューを並列で依頼し、結果を比較するローカル MCP サーバー（stdio） |
+[Agent Gateway MCP](agent-gateway-mcp/README.md) は、Claude などの MCP クライアントから Codex と Antigravity にレビュー、分析の検証、作業委譲を依頼するローカルゲートウェイです。
