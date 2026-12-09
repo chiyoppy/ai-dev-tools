@@ -14,6 +14,11 @@ if (mode === "fail") {
   process.stderr.write(`request failed with key=${key}\n`);
   process.exit(1);
 }
+if (key.includes("REVOKED")) {
+  // Real CLI prints the error envelope on stderr after a stack trace.
+  process.stderr.write("Error: request failed\n" + JSON.stringify({ error: { message: "API key not valid. Please pass a valid API key." } }) + "\n");
+  process.exit(1);
+}
 const problems = [];
 if (!key) problems.push("no GEMINI_API_KEY");
 if (get("--approval-mode") !== "plan") problems.push("not plan mode");
