@@ -9,6 +9,14 @@ describe("Gemini backend config", () => {
     expect(loadConfig({ HOME: "/nonexistent" }).geminiBackend).toBe("agy");
   });
 
+  it("uses Gemini 4 Neon with high effort unless told otherwise", () => {
+    expect(loadConfig({})).toMatchObject({ agyModel: "gemini-4-neon-high", agyEffort: "high" });
+    expect(loadConfig({ AGY_MODEL: "gemini-4-hydrogen-high", AGY_EFFORT: "xhigh" })).toMatchObject({ agyModel: "gemini-4-hydrogen-high", agyEffort: "xhigh" });
+    const c = loadConfig({ AGY_MODEL: "default", AGY_EFFORT: "default" });
+    expect(c.agyModel).toBeUndefined();
+    expect(c.agyEffort).toBeUndefined();
+  });
+
   it("accepts gemini-cli and rejects unknown values", () => {
     expect(loadConfig({ GEMINI_BACKEND: "gemini-cli" }).geminiBackend).toBe("gemini-cli");
     expect(() => loadConfig({ GEMINI_BACKEND: "vertex" })).toThrow(/GEMINI_BACKEND/);

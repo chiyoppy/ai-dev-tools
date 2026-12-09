@@ -16,9 +16,9 @@ export interface Config {
   geminiBackend: GeminiBackend;
   geminiBin: string;
   agyBin: string;
-  /** Model slug from `agy models`; unset = Antigravity's default. */
+  /** Model id from `agy models`. Default gemini-4-neon-high; "default" = agy's own default. */
   agyModel?: string;
-  /** --effort for agy (low|medium|high|xhigh|max); unset = model default. */
+  /** --effort for agy. Default high; "default" = the model's own default. */
   agyEffort?: string;
   /** Pass --sandbox (terminal sandbox) to agy. */
   agySandbox: boolean;
@@ -95,9 +95,19 @@ function defaultAgyBin(env: NodeJS.ProcessEnv): string {
 
 const AGY_EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"];
 
+export const DEFAULT_AGY_MODEL = "gemini-4-neon-high";
+export const DEFAULT_AGY_EFFORT = "high";
+
+function agyModelFromEnv(env: NodeJS.ProcessEnv): string | undefined {
+  const raw = env.AGY_MODEL?.trim();
+  if (!raw) return DEFAULT_AGY_MODEL;
+  return raw.toLowerCase() === "default" ? undefined : raw;
+}
+
 function agyEffortFromEnv(env: NodeJS.ProcessEnv): string | undefined {
   const raw = env.AGY_EFFORT?.trim().toLowerCase();
-  if (!raw) return undefined;
+  if (!raw) return DEFAULT_AGY_EFFORT;
+  if (raw === "default") return undefined;
   if (!AGY_EFFORTS.includes(raw)) throw new Error(`AGY_EFFORT must be one of ${AGY_EFFORTS.join(", ")} (got "${raw}")`);
   return raw;
 }
@@ -116,7 +126,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     geminiBackend: backendFromEnv(env),
     geminiBin: env.GEMINI_BIN?.trim() || "gemini",
     agyBin: env.AGY_BIN?.trim() ? expandHome(env.AGY_BIN.trim()) : defaultAgyBin(env),
-    agyModel: env.AGY_MODEL?.trim() || undefined,
+    agyModel: agyModelFromEnv(env),
     agyEffort: agyEffortFromEnv(env),
     agySandbox: boolFromEnv(env, "AGY_SANDBOX", false),
     agyJsonSchema: boolFromEnv(env, "AGY_JSON_SCHEMA", true),

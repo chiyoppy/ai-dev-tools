@@ -69,6 +69,7 @@ if (args.includes("--disable-slash-commands")) problems.push("--disable-slash-co
 if (args.includes("--dangerously-skip-permissions")) problems.push("permissions skipped");
 const deny = JSON.parse(get("--settings") ?? "{}").permissions?.deny ?? [];
 for (const d of ["read_file(*)", "write_file(*)", "command(*)", "mcp(*)"]) if (!deny.includes(d)) problems.push(`missing deny ${d}`);
+if (get("--model") !== "gemini-4-neon-high" || get("--effort") !== "high") problems.push("not Neon/high");
 if (process.env.GEMINI_API_KEY) problems.push("Gemini key passed to agy");
 if (process.env.OPENAI_API_KEY) problems.push("OpenAI key leaked into agy env");
 if (!stdin.includes('"ReviewModelOutput"')) problems.push("schema not in prompt");

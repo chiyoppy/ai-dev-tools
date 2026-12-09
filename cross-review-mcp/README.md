@@ -214,8 +214,8 @@ MCP Inspector でも試せます: `npm run inspect`（環境変数は先に expo
 | `CODEX_BIN` | `codex` | Codex CLI のパス |
 | `GEMINI_BACKEND` | `agy` | `agy`（Antigravity CLI + Google アカウント）か `gemini-cli`（Gemini CLI + API キー） |
 | `AGY_BIN` | `~/.local/bin/agy`（無ければ `agy`） | Antigravity CLI のパス |
-| `AGY_MODEL` | agy の既定 | `agy models` の ID（例: `gemini-4-hydrogen-high`）。ヘッドレスでは受け付けないモデルがある（AI Pro で `gemini-4-carbon-high` は "not recognized" だった） |
-| `AGY_EFFORT` | モデルの既定 | `none` / `low` / `medium` / `high` / `xhigh` / `max` |
+| `AGY_MODEL` | `gemini-4-neon-high` | `agy models` の ID。`default` で agy 自身の既定。ヘッドレスでは受け付けないモデルがある（AI Pro で `gemini-4-carbon-high` は "not recognized"、Neon と Hydrogen は可） |
+| `AGY_EFFORT` | `high` | `none` / `low` / `medium` / `high` / `xhigh` / `max`。`default` でモデルの既定 |
 | `AGY_JSON_SCHEMA` | `true` | `--json-schema` で結果スキーマを agy に強制させる。`false` ならプロンプト内のスキーマだけで解析 |
 | `AGY_SANDBOX` | `false` | `true` で agy に `--sandbox` を付ける |
 | `GEMINI_BIN` | `gemini` | Gemini CLI のパス（`gemini-cli` のとき） |
