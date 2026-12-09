@@ -59,7 +59,7 @@ describe("cross_review over MCP", () => {
   it("lists the tools", async () => {
     const client = await connect(env());
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual(["cross_check", "cross_review", "cross_review_status"]);
+    expect(tools.map((t) => t.name).sort()).toEqual(["cross_check", "cross_review", "cross_review_quota", "cross_review_status"]);
   });
 
   it("runs both reviewers and compares their findings", async () => {
@@ -123,6 +123,49 @@ describe("cross_review over MCP", () => {
     const text = JSON.stringify(res);
     expect(text).toContain(root);
     expect(text).not.toContain(GEMINI_KEY);
+  });
+});
+
+describe("cross_review_quota", () => {
+  it("reports Codex limits and Gemini local usage after a review", async () => {
+    const client = await connect(env());
+    await client.callTool({ name: "cross_review", arguments: { paths: [file] } });
+    const res = await client.callTool({ name: "cross_review_quota", arguments: {} });
+    expect(res.isError).toBeFalsy();
+    const text = (res.content as { text: string }[])[0]!.text;
+    const report = JSON.parse(text);
+
+    expect(report.codex.available).toBe(true);
+    expect(report.codex.planType).toBe("plus");
+    expect(report.codex.limits[0].primary).toMatchObject({ usedPercent: 42, remainingPercent: 58, window: "5h" });
+    expect(report.codex.limits[0].secondary).toMatchObject({ remainingPercent: 89.5, window: "7d" });
+    expect(report.codex.credits).toEqual({ hasCredits: true, unlimited: false, balance: "12.50" });
+
+    expect(report.gemini.remainingKnown).toBe(false);
+    expect(report.gemini.remaining).toBeNull();
+    expect(report.gemini.localUsage.requestsToday).toBe(1);
+    expect(report.gemini.localUsage.byModelToday["gemini-test"].requests).toBe(1);
+
+    expect(text).not.toContain(GEMINI_KEY);
+    expect(text).not.toContain(OPENAI_KEY);
+  });
+
+  it("reports Codex as unavailable with a login hint and no token", async () => {
+    const client = await connect(env("fake-codex-nologin.mjs"));
+    const res = await client.callTool({ name: "cross_review_quota", arguments: {} });
+    const text = (res.content as { text: string }[])[0]!.text;
+    const report = JSON.parse(text);
+    expect(report.codex.available).toBe(false);
+    expect(report.codex.reason).toContain("codex login");
+    expect(text).not.toContain("eyJhbGci");
+  });
+
+  it("reports Codex as unavailable when the CLI is missing", async () => {
+    const client = await connect({ ...env(), CODEX_BIN: "/nonexistent/codex" });
+    const res = await client.callTool({ name: "cross_review_quota", arguments: {} });
+    const report = JSON.parse((res.content as { text: string }[])[0]!.text);
+    expect(report.codex).toMatchObject({ available: false });
+    expect(report.codex.reason).toContain("Command not found");
   });
 });
 

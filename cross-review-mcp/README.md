@@ -21,6 +21,7 @@ Claude から Codex と Gemini にコードレビューを依頼し、結果を�
 | `cross_review` | ファイル／ディレクトリ（と任意の diff）を Codex と Gemini に並列でレビューさせ、指摘を比較する |
 | `cross_check` | Claude 自身の分析（レビュー結果、バグの原因推定、修正案など）を両者に検証させる |
 | `cross_review_status` | CLI のインストール、Codex の ChatGPT ログイン、Gemini キーの取得可否、許可ディレクトリを確認する（キーの値は返さない） |
+| `cross_review_quota` | Codex と Gemini の残り使用量を返す（下記「残り使用量」参照。キーやトークンは返さない） |
 
 ### 出力
 
@@ -64,6 +65,18 @@ Claude から Codex と Gemini にコードレビューを依頼し、結果を�
 `comparison.agreed` は「同じファイルで行番号の差が 3 行以内」の指摘を同一とみなした機械的な突き合わせです。最終判断は Claude が `message` を読んで行ってください。
 
 片方が失敗・タイムアウトしても、もう片方の結果は返ります（失敗側は `status` と `error` が入る）。
+
+### 残り使用量（`cross_review_quota`）
+
+取得できるものだけを返し、取得できないものは「不明」と明示します。
+
+| | 取れるもの | 取れないもの |
+| --- | --- | --- |
+| Codex（ChatGPT ログイン） | プランの使用枠（例: 5 時間枠・週枠）ごとの使用率／残り率とリセット時刻、Codex が返す場合はクレジット残高（`hasCredits` / `unlimited` / `balance`）とプラン種別 | 枠の絶対量（メッセージ数など。OpenAI は割合でしか返さない） |
+| Gemini（AI Studio の API キー） | このサーバーが送ったリクエスト数とトークン数（今日＝太平洋時間の日付／起動以降、モデル別）、最後に受けたクォータエラー（429）、AI Studio の制限・使用量ページの URL | 残りクォータ・残高（API キーで読める API もレスポンスヘッダーも無い。無料枠には前払いクレジット自体が無い） |
+
+- Codex は `codex app-server` の `account/rateLimits/read`（Codex IDE 拡張と同じ JSON-RPC）で取得します。認証は Codex 自身が行い、このサーバーは `~/.codex/auth.json` もトークンも読みません。
+- Gemini のカウントはメモリ上だけで、MCP サーバーが再起動すると 0 に戻ります。AI Studio 側の実数は https://aistudio.google.com/rate-limit と https://aistudio.google.com/usage で確認してください。1 日の上限（RPD）は太平洋時間の 0 時にリセットされます。
 
 ## セキュリティ設計
 
@@ -165,6 +178,7 @@ Claude に次のように頼みます。
 1. 「cross_review_status を実行して」→ 両方 `ok: true` になるか確認
 2. 「`~/Projects/app/src/cache.ts` を cross_review で見て、Codex と Gemini の指摘を比べて」
 3. 「さっきのバグの原因分析を cross_check で検証して」
+4. 「Codex と Gemini の残りを cross_review_quota で教えて」
 
 MCP Inspector でも試せます: `npm run inspect`（環境変数は先に export しておく）。
 

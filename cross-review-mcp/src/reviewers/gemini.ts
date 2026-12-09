@@ -1,6 +1,7 @@
 import type { Config } from "../config.js";
 import { ParseError, parseModelOutput } from "../parse.js";
 import { baseChildEnv, runProcess, withBinDirOnPath } from "../runner.js";
+import type { GeminiUsageTracker } from "../quota/geminiUsage.js";
 import { readEnvFile, type Redactor } from "../secrets.js";
 import { ReviewerError, tail, type ReviewContext, type ReviewOutcome, type Reviewer } from "./types.js";
 
@@ -29,6 +30,8 @@ export class GeminiReviewer implements Reviewer {
     private readonly config: Config,
     private readonly redactor: Redactor,
     private readonly parentEnv: NodeJS.ProcessEnv = process.env,
+    /** Counts requests/tokens and quota errors for cross_review_quota. */
+    private readonly usage?: GeminiUsageTracker,
   ) {}
 
   private async apiKey(): Promise<string> {
@@ -96,6 +99,7 @@ export class GeminiReviewer implements Reviewer {
 
     if (res.code !== 0 || envelope?.error) {
       const msg = envelope?.error?.message ?? tail(res.stderr || res.stdout);
+      this.usage?.recordError(this.redactor.redact(msg));
       if (/api key/i.test(msg)) {
         throw new ReviewerError(`Gemini rejected the API key: ${msg} Check GEMINI_API_KEY in the 1Password Environment.`);
       }
@@ -104,6 +108,8 @@ export class GeminiReviewer implements Reviewer {
     if (typeof envelope?.response !== "string") {
       throw new ReviewerError(`Gemini returned unexpected output: ${tail(res.stdout || res.stderr, 4)}`);
     }
+
+    this.usage?.recordSuccess(envelope.stats, this.config.geminiModel ?? null);
 
     try {
       return { output: parseModelOutput(envelope.response), model: this.config.geminiModel ?? modelFromStats(envelope.stats) };
