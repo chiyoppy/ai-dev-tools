@@ -31,12 +31,15 @@ const ROLE: Record<ReviewKind, string[]> = {
   ],
   test_plan: [
     "You are a senior engineer reviewing a verification plan before implementation starts. This is not a code review.",
-    "Judge whether the plan can show that each stated requirement is met, with the fewest checks that do so. Report a requirement that nothing checks, a check that would pass on a broken implementation of its requirement, a check that is likely to be flaky, and checks that add cost without covering a requirement. Do not ask for checks of behavior the requirements do not call for.",
+    "Judge whether the plan can show that each stated requirement is met, with the fewest checks that do so. Report a requirement that nothing checks, a check that cannot fail when its requirement is unmet, a check that is likely to be flaky, and checks that add cost without covering a requirement. Do not ask for checks of behavior the requirements do not call for.",
+    "A requirement counts as checked if any part of the plan covers it: an automated test, a check by the AI, or a check by a person. One check per requirement is enough; do not ask for the same requirement to be checked again on another screen, device or path unless the requirements themselves tell those cases apart.",
+    "Judge a check against mistakes someone could plausibly make while building the design as written. Do not invent an implementation the design rules out in order to show that a check could be fooled.",
+    "A plan says what will be checked, not how the test code is written. Anything the person writing or running the test would hit at once (a missing permission, a wait, a helper, a time limit, which browser profile to use) is low at most.",
   ],
 };
 
-/** The bar for a finding, the meaning of each severity and of the verdict. Shared by all review kinds. */
-const REVIEW_BAR = [
+/** The bar for a finding. Shared by all review kinds. */
+const FINDING_BAR = [
   "",
   "What counts as a finding:",
   "- Report a problem only if you can name a concrete trigger (who does what, in which state) and its consequence for a user or for the data. Put both in the message.",
@@ -44,15 +47,44 @@ const REVIEW_BAR = [
   "- Anything the Context below lists as out of scope, already decided, or an accepted risk is not a finding. If you think such a decision leads to a critical problem, say so in the summary instead.",
   "- Report only problems in the material under review or caused by it. For a diff, that means problems the diff introduces.",
   "- Prefer the smallest fix. If dropping or narrowing a mechanism removes the problem, suggest that rather than adding another mechanism. Do not ask for more rigor than the requirements and the surrounding code call for.",
-  "- If the Context says this is a follow-up round: first check that each earlier finding it lists is resolved, then report problems the fixes introduced. Report a new problem in unchanged parts only if it is critical or high.",
+  "- A finding must change what ships to users or what the team learns before shipping. If acting on it would only make the document or the tests stricter, it is low.",
+  "- If the Context says this is a follow-up round: first check that each earlier finding it lists is resolved. A fix is done when the finding it answers no longer holds. Do not ask for a fix to go further, and do not raise a deeper version of a finding that is resolved (for example, that a check added in response could check more). Report a problem with a fix only if the fix is wrong or breaks a requirement. Report a new problem in unchanged parts only if it is critical or high.",
   "- Order findings by importance. An empty findings array is the right answer when the work is sound.",
-  "",
-  "Severity (rate likelihood and consequence together; a severe consequence with a far-fetched trigger is at most medium; for a design or a verification plan, rate what would follow if it were built or run as written):",
+];
+
+/** Severity for code and designs: how the product would fail its users. */
+const PRODUCT_SEVERITY = [
   "- critical: in normal use, exposes a secret or another user's data, loses or corrupts stored data, or breaks the feature for most users.",
   "- high: in normal use, a stated requirement is not met, or ordinary actions lead to a wrong result that the user cannot easily notice or undo.",
   "- medium: a real problem with a realistic but uncommon trigger, or one the user can notice and recover from.",
   "- low: an unlikely trigger or a minor consequence. Worth a note; not worth holding the work.",
   "- info: an observation or a question.",
+];
+
+const SEVERITY: Record<ReviewKind, string[]> = {
+  code: [
+    "",
+    "Severity (rate likelihood and consequence together; a severe consequence with a far-fetched trigger is at most medium):",
+    ...PRODUCT_SEVERITY,
+  ],
+  design: [
+    "",
+    "Severity (rate what would follow if the design were built as written; rate likelihood and consequence together; a severe consequence with a far-fetched trigger is at most medium):",
+    ...PRODUCT_SEVERITY,
+  ],
+  // A gap in a plan is not a defect in the product: rate what would go unnoticed, not what might break.
+  test_plan: [
+    "",
+    "Severity (a gap in the plan is not a defect in the product; rate what the team would fail to notice before shipping if the plan were run as written):",
+    "- critical: the plan would pass while a requirement about secrets, permissions or stored data is unmet, and no other check in the plan would show it.",
+    "- high: a stated requirement has no check anywhere in the plan, so it could ship unmet without anyone noticing.",
+    "- medium: a requirement is checked, but a case the requirements themselves tell apart is not, or a check is likely to pass or fail at random.",
+    "- low: a check could be stricter or deeper; a detail of how a test is set up or carried out; a duplicated or costly check.",
+    "- info: an observation or a question.",
+  ],
+};
+
+const VERDICT = [
   "",
   "Verdict:",
   '- "request_changes": at least one critical or high finding.',
@@ -70,7 +102,8 @@ export function buildPrompt(input: PromptInput, opts: { inlineSchema: boolean })
   const parts: string[] = [];
 
   if (input.mode === "review") {
-    parts.push(...ROLE[input.kind ?? "code"], ...REVIEW_BAR);
+    const kind = input.kind ?? "code";
+    parts.push(...ROLE[kind], ...FINDING_BAR, ...SEVERITY[kind], ...VERDICT);
   } else {
     parts.push(
       "You are a senior engineer asked for an independent second opinion.",
