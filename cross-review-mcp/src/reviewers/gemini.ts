@@ -1,7 +1,8 @@
 import type { Config } from "../config.js";
 import { ParseError, parseModelOutput } from "../parse.js";
 import { baseChildEnv, runProcess, withBinDirOnPath } from "../runner.js";
-import { readEnvFile, type Redactor } from "../secrets.js";
+import { EnvKeyCache } from "../keyCache.js";
+import type { Redactor } from "../secrets.js";
 import { ReviewerError, tail, type ReviewContext, type ReviewOutcome, type Reviewer } from "./types.js";
 
 const KEY_NAME = "GEMINI_API_KEY";
@@ -11,9 +12,13 @@ const NO_MCP_SERVERS = "__cross_review_none__";
 /**
  * Gemini CLI in headless mode with an API key.
  *
- * - The key is read from the .env that 1Password Environments mounts (GEMINI_ENV_FILE)
- *   on every call, so it is never stored by this server and rotations apply at once.
- *   It is given only to the Gemini child process and registered with the redactor.
+ * - The key is read from the .env that 1Password Environments mounts (GEMINI_ENV_FILE),
+ *   a named pipe. Reads are serialized (in-process and across processes) because two
+ *   readers on the pipe at once can each get part of the payload, and the key is kept
+ *   in memory for GEMINI_KEY_CACHE_TTL_SEC. When Gemini rejects the key, the cache is
+ *   dropped and, if the file now holds a different key (rotation), the review runs
+ *   once more. The key is given only to the Gemini child process and registered with
+ *   the redactor; it is never written to disk or logged.
  * - `--approval-mode plan` (default): Gemini's read-only mode; write and shell tools are
  *   unavailable. `GEMINI_SANDBOX=1` adds `--sandbox` (macOS Seatbelt) on top.
  * - `-e none` and `--allowed-mcp-server-names`: no extensions or MCP servers are loaded,
@@ -25,23 +30,28 @@ export class GeminiReviewer implements Reviewer {
   readonly name = "gemini" as const;
   readonly enforcesSchema = false;
 
+  private readonly keyCache: EnvKeyCache | undefined;
+
   constructor(
     private readonly config: Config,
     private readonly redactor: Redactor,
     private readonly parentEnv: NodeJS.ProcessEnv = process.env,
-  ) {}
+    keyCacheOverrides: { lockDir?: string } = {},
+  ) {
+    this.keyCache = config.geminiEnvFile
+      ? new EnvKeyCache({ file: config.geminiEnvFile, name: KEY_NAME, ttlMs: config.geminiKeyCacheTtlMs, ...keyCacheOverrides })
+      : undefined;
+  }
 
   private async apiKey(): Promise<string> {
     let key: string | undefined;
-    if (this.config.geminiEnvFile) {
-      let vars: Record<string, string>;
+    if (this.keyCache) {
       try {
-        vars = await readEnvFile(this.config.geminiEnvFile);
+        key = await this.keyCache.get();
       } catch (e) {
-        throw new ReviewerError(`Could not read GEMINI_ENV_FILE: ${(e as Error).message}`);
+        const msg = (e as Error).message;
+        throw new ReviewerError(msg.startsWith(KEY_NAME) ? msg : `Could not read GEMINI_ENV_FILE: ${msg}`);
       }
-      key = vars[KEY_NAME];
-      if (!key) throw new ReviewerError(`${KEY_NAME} is not set in GEMINI_ENV_FILE`);
     } else {
       key = this.parentEnv[KEY_NAME];
       if (!key) {
@@ -77,6 +87,20 @@ export class GeminiReviewer implements Reviewer {
 
   async review(ctx: ReviewContext): Promise<ReviewOutcome> {
     const key = await this.apiKey();
+    try {
+      return await this.reviewWithKey(ctx, key);
+    } catch (e) {
+      if (!(e instanceof KeyRejectedError) || !this.keyCache) throw e;
+      // The cached key may be stale (rotated in 1Password). Read the file again and
+      // retry once, only if it now holds a different key.
+      this.keyCache.invalidate();
+      const fresh = await this.apiKey();
+      if (fresh === key) throw e;
+      return this.reviewWithKey(ctx, fresh);
+    }
+  }
+
+  private async reviewWithKey(ctx: ReviewContext, key: string): Promise<ReviewOutcome> {
     const res = await runProcess({
       bin: this.config.geminiBin,
       args: this.buildArgs(),
@@ -97,7 +121,7 @@ export class GeminiReviewer implements Reviewer {
     if (res.code !== 0 || envelope?.error) {
       const msg = envelope?.error?.message ?? tail(res.stderr || res.stdout);
       if (/api key/i.test(msg)) {
-        throw new ReviewerError(`Gemini rejected the API key: ${msg} Check GEMINI_API_KEY in the 1Password Environment.`);
+        throw new KeyRejectedError(`Gemini rejected the API key: ${msg} Check GEMINI_API_KEY in the 1Password Environment.`);
       }
       throw new ReviewerError(`Gemini exited with code ${res.code ?? res.signal}: ${msg}`);
     }
@@ -136,6 +160,8 @@ export class GeminiReviewer implements Reviewer {
     return { ok: false, detail: problems.join(" ") };
   }
 }
+
+class KeyRejectedError extends ReviewerError {}
 
 interface Envelope {
   response?: unknown;

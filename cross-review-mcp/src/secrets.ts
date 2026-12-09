@@ -1,3 +1,4 @@
+import fsCb, { constants as fsConstants } from "node:fs";
 import fs from "node:fs/promises";
 import dotenv from "dotenv";
 
@@ -66,25 +67,69 @@ export class Redactor {
 }
 
 /**
- * Reads a dotenv file. 1Password Environments mounts the file as a named pipe that
- * 1Password serves on each read, so the value is never stored on disk; a read can
- * stall when 1Password is locked, hence the timeout.
+ * Reads a dotenv file. 1Password Environments mounts the file as a named pipe (FIFO)
+ * that 1Password serves on each open, so the value is never stored on disk.
+ *
+ * - A FIFO read blocks until 1Password opens the writing end, and stalls when 1Password
+ *   is locked, hence the timeout. On timeout the blocked open is released by briefly
+ *   opening the writing end ourselves (non-blocking, nothing written), so the read ends
+ *   with EOF instead of holding a libuv worker thread and the pipe forever.
+ * - Two readers open on the same FIFO at once split one payload between them, so one
+ *   of them can get a partial or empty file. Callers must not read concurrently; use
+ *   EnvKeyCache (src/keyCache.ts), which serializes reads.
  *
  * Uses dotenv.parse only: dotenv.config() may print to stdout, which would corrupt
  * the MCP stdio stream.
  */
 export async function readEnvFile(file: string, timeoutMs = 10_000): Promise<Record<string, string>> {
+  const st = await fs.stat(file); // stat never blocks, even on a FIFO
+  const fifo = st.isFIFO();
+  if (!fifo && !st.isFile()) throw new EnvFileError("is neither a regular file nor a named pipe", false);
+
+  const read = readWhole(file);
+  read.catch(() => {}); // still settles after a timeout; nobody is waiting then
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new Error(`Timed out reading env file after ${timeoutMs}ms (is 1Password unlocked?)`)),
-      timeoutMs,
-    );
+    timer = setTimeout(() => {
+      if (fifo) releaseBlockedFifoReader(file);
+      reject(new EnvFileError(`Timed out reading env file after ${timeoutMs}ms (is 1Password unlocked?)`, false, "timeout"));
+    }, timeoutMs);
   });
   try {
-    const text = await Promise.race([fs.readFile(file, "utf8"), timeout]);
-    return dotenv.parse(text);
+    return dotenv.parse(await Promise.race([read, timeout]));
   } finally {
     clearTimeout(timer);
   }
+}
+
+export class EnvFileError extends Error {
+  constructor(
+    message: string,
+    /** True when reading again soon may succeed (e.g. an empty or cut-off FIFO payload). */
+    readonly retryable: boolean,
+    readonly kind: "timeout" | "error" = "error",
+  ) {
+    super(message);
+    this.name = "EnvFileError";
+  }
+}
+
+async function readWhole(file: string): Promise<string> {
+  const fh = await fs.open(file, "r");
+  try {
+    return await fh.readFile("utf8");
+  } finally {
+    await fh.close();
+  }
+}
+
+/**
+ * Unblocks our own reader stuck in open(2) on a FIFO with no writer: opening the
+ * writing end with O_NONBLOCK succeeds only while a reader is waiting, and closing it
+ * at once gives that reader EOF. Errors (ENXIO: no reader left) are expected and ignored.
+ */
+function releaseBlockedFifoReader(file: string): void {
+  fsCb.open(file, fsConstants.O_WRONLY | fsConstants.O_NONBLOCK, (err, fd) => {
+    if (!err) fsCb.close(fd, () => {});
+  });
 }

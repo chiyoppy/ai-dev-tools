@@ -10,6 +10,8 @@ export interface Config {
   geminiModel?: string;
   /** Path to the .env that 1Password Environments mounts (holds GEMINI_API_KEY). */
   geminiEnvFile?: string;
+  /** How long a GEMINI_API_KEY read from geminiEnvFile is reused in memory. 0 = read every time. */
+  geminiKeyCacheTtlMs: number;
   /** Pass --sandbox to Gemini CLI in addition to plan (read-only) mode. */
   geminiSandbox: boolean;
   /** Gemini approval mode: "plan" (read-only) or "default" (headless denies tools that need approval). */
@@ -33,6 +35,14 @@ function intFromEnv(env: NodeJS.ProcessEnv, name: string, fallback: number): num
   if (!Number.isFinite(n) || n <= 0) {
     throw new Error(`${name} must be a positive integer`);
   }
+  return n;
+}
+
+function nonNegativeIntFromEnv(env: NodeJS.ProcessEnv, name: string, fallback: number): number {
+  const raw = env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const n = Number(raw.trim());
+  if (!Number.isInteger(n) || n < 0) throw new Error(`${name} must be a non-negative integer`);
   return n;
 }
 
@@ -66,6 +76,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     codexModel: env.CODEX_MODEL?.trim() || undefined,
     geminiModel: env.GEMINI_MODEL?.trim() || undefined,
     geminiEnvFile: env.GEMINI_ENV_FILE?.trim() ? path.resolve(expandHome(env.GEMINI_ENV_FILE.trim())) : undefined,
+    geminiKeyCacheTtlMs: nonNegativeIntFromEnv(env, "GEMINI_KEY_CACHE_TTL_SEC", 600) * 1000,
     geminiSandbox: boolFromEnv(env, "GEMINI_SANDBOX", false),
     geminiApprovalMode: approvalModeFromEnv(env),
     defaultTimeoutMs: intFromEnv(env, "CROSS_REVIEW_TIMEOUT_SEC", 300) * 1000,

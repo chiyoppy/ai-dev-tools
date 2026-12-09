@@ -110,7 +110,14 @@ npm i -g @google/gemini-cli  # または brew install gemini-cli
 2. 変数 `GEMINI_API_KEY` に [Google AI Studio](https://aistudio.google.com/apikey) で発行したキーを入れる。
 3. **Destinations → Local .env file** で、マウント先を例えば `~/.config/cross-review/gemini.env` にする（先に `mkdir -p ~/.config/cross-review`）。
 
-このファイルは 1Password が読み出し時に中身を渡す名前付きパイプで、ディスクにキーは残りません。1Password がロック中だと読み取りが止まるため、サーバーは 10 秒でタイムアウトしてエラーを返します（Codex の結果は返ります）。キーはレビューのたびに読み直すので、ローテーションしても再起動は不要です。
+このファイルは 1Password が読み出し時に中身を渡す名前付きパイプで、ディスクにキーは残りません。1Password がロック中だと読み取りが止まるため、サーバーは 10 秒でタイムアウトしてエラーを返します（Codex の結果は返ります）。
+
+同じパイプを 2 つの読み手が同時に開くと 1 回分の中身が分け合われ、片方が空や途中までしか読めません。そのためサーバーは次のようにして読みます。
+
+- 同じプロセス内の同時読み取りは 1 回にまとめ、別プロセス（別の Claude セッションが起動したサーバー）とも `~/.cache/cross-review-mcp/` のロックで 1 つずつ読む。
+- 読めたキーはメモリにだけ `GEMINI_KEY_CACHE_TTL_SEC`（既定 600 秒）保持する。ディスクやログには書かない。
+- 空で返ってきたときは少し待って最大 3 回まで読み直す（ロック中のタイムアウトは読み直さない）。
+- Gemini がキーを拒否したらキャッシュを捨てて読み直し、キーが変わっていれば（ローテーション）1 回だけレビューをやり直す。再起動は不要。
 
 ### 4. 絶対パスを調べる
 
@@ -176,6 +183,7 @@ MCP Inspector でも試せます: `npm run inspect`（環境変数は先に expo
 | `CODEX_BIN` | `codex` | Codex CLI のパス |
 | `GEMINI_BIN` | `gemini` | Gemini CLI のパス |
 | `GEMINI_ENV_FILE` | （なし） | 1Password がマウントする `.env`。未指定時はサーバー自身の `GEMINI_API_KEY` を使う |
+| `GEMINI_KEY_CACHE_TTL_SEC` | `600` | `GEMINI_ENV_FILE` から読んだキーをメモリに保持する秒数。`0` で毎回読む（読み取りの直列化は常に有効） |
 | `CODEX_MODEL` / `GEMINI_MODEL` | CLI の既定 | 使うモデル |
 | `GEMINI_APPROVAL_MODE` | `plan` | `plan`（読み取り専用）か `default`。書き込みを許すモードは受け付けない |
 | `GEMINI_SANDBOX` | `false` | `true` で Gemini に `--sandbox` を付ける（macOS Seatbelt） |
