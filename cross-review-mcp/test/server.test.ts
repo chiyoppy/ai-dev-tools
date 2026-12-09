@@ -44,7 +44,14 @@ function env(codex = "fake-codex.mjs", gemini = "fake-gemini.mjs"): NodeJS.Proce
     CODEX_BIN: path.join(BIN, codex),
     GEMINI_BIN: path.join(BIN, gemini),
     GEMINI_ENV_FILE: envFile,
+    GEMINI_BACKEND: "gemini-cli",
   };
+}
+
+function agyEnv(agy = "fake-agy.mjs", extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  const e = env();
+  delete e.GEMINI_BACKEND;
+  return { ...e, AGY_BIN: path.join(BIN, agy), GEMINI_API_KEY: GEMINI_KEY, ...extra };
 }
 
 async function connect(e: NodeJS.ProcessEnv) {
@@ -178,5 +185,72 @@ describe("timeouts", () => {
     expect(Date.now() - started).toBeLessThan(10_000);
     expect(out.results.find((r) => r.reviewer === "codex")!.status).toBe("timeout");
     expect(out.results.find((r) => r.reviewer === "gemini")!.status).toBe("ok");
+  });
+});
+
+describe("Gemini via agy (default backend)", () => {
+  it("runs agy headless in plan mode and compares findings", async () => {
+    const client = await connect(agyEnv());
+    const res = await client.callTool({ name: "cross_review", arguments: { paths: [file] } });
+    expect(res.isError).toBeFalsy();
+    const out = res.structuredContent as CrossReviewOutput;
+    const gemini = out.results.find((r) => r.reviewer === "gemini")!;
+    expect(gemini.status, gemini.error ?? "").toBe("ok");
+    expect(gemini.summary).toBe("Gemini via agy summary");
+    expect(out.comparison!.agreed).toHaveLength(1);
+    expect(JSON.stringify(res)).not.toContain(GEMINI_KEY);
+  });
+
+  it("parses the reply text when agy gives no structured output", async () => {
+    const client = await connect(agyEnv("fake-agy-text.mjs", { AGY_JSON_SCHEMA: "0" }));
+    const res = await client.callTool({ name: "cross_review", arguments: { paths: [file], reviewers: ["gemini"] } });
+    const gemini = (res.structuredContent as CrossReviewOutput).results.find((r) => r.reviewer === "gemini")!;
+    expect(gemini.status, gemini.error ?? "").toBe("ok");
+    expect(gemini.findings).toHaveLength(2);
+  });
+
+  it("reports a sign-in hint when agy is not signed in", async () => {
+    const client = await connect(agyEnv("fake-agy-nologin.mjs"));
+    const res = await client.callTool({ name: "cross_review", arguments: { paths: [file], reviewers: ["gemini"] } });
+    const gemini = (res.structuredContent as CrossReviewOutput).results.find((r) => r.reviewer === "gemini")!;
+    expect(gemini.status).toBe("error");
+    expect(gemini.error).toContain("sign in");
+
+    const st = await client.callTool({ name: "cross_review_status", arguments: {} });
+    const status = JSON.parse((st.content as { text: string }[])[0]!.text);
+    expect(status.geminiBackend).toBe("agy");
+    expect(status.reviewers.gemini.ok).toBe(false);
+  });
+
+  it("status and quota use agy usage", async () => {
+    const client = await connect(agyEnv());
+    await client.callTool({ name: "cross_review", arguments: { paths: [file], reviewers: ["gemini"] } });
+    const st = await client.callTool({ name: "cross_review_status", arguments: {} });
+    const status = JSON.parse((st.content as { text: string }[])[0]!.text);
+    expect(status.reviewers.gemini).toMatchObject({ ok: true });
+    expect(status.reviewers.gemini.detail).toContain("1.6.0");
+
+    const q = await client.callTool({ name: "cross_review_quota", arguments: {} });
+    const report = JSON.parse((q.content as { text: string }[])[0]!.text);
+    expect(report.gemini.backend).toBe("agy");
+    expect(report.gemini.available).toBe(true);
+    expect(report.gemini.limits).toEqual([
+      { group: "Gemini Models", id: "gemini-weekly", name: "Weekly Limit Remaining", window: "weekly", remainingPercent: 95.5, resetsAt: "2026-12-16T10:17:06Z" },
+      { group: "Gemini Models", id: "gemini-5h", name: "Five Hour Limit Remaining", window: "5h", remainingPercent: 80, resetsAt: "2026-12-09T15:17:06Z" },
+      { group: "Claude and GPT models", id: "3p-weekly", name: null, window: "weekly", remainingPercent: 100, resetsAt: null },
+    ]);
+    expect(report.gemini.localUsage.requestsToday).toBe(1);
+    expect(report.gemini.localUsage.tokensToday).toBe(125);
+  });
+});
+
+describe("agy edge cases", () => {
+  it("treats an empty SUCCESS response (denied tool) as an error", async () => {
+    const client = await connect(agyEnv("fake-agy-denied.mjs"));
+    const res = await client.callTool({ name: "cross_review", arguments: { paths: [file], reviewers: ["gemini"] } });
+    const gemini = (res.structuredContent as CrossReviewOutput).results.find((r) => r.reviewer === "gemini")!;
+    expect(gemini.status).toBe("error");
+    expect(gemini.error).toContain("empty response");
+    expect(gemini.error).toContain("command");
   });
 });
