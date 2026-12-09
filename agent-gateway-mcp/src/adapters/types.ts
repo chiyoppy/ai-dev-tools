@@ -1,0 +1,54 @@
+import type { ModelOutput } from "../schema.js";
+import { baseChildEnv, runProcess, withBinDirOnPath, type RunOptions } from "../runner.js";
+
+export const PERMISSIONS = ["read-only", "workspace-write"] as const;
+export type Permission = (typeof PERMISSIONS)[number];
+
+interface TaskContext {
+  prompt: string;
+  workDir: string;
+  timeoutMs: number;
+  signal?: AbortSignal;
+}
+
+export type AgentTask = TaskContext & (
+  | { kind: "review" | "delegate"; permission: "read-only" }
+  | { kind: "delegate"; permission: "workspace-write"; workspace: string; deniedPaths: readonly string[] }
+);
+
+export type AgentOutcome = { output: ModelOutput } | { response: string };
+
+export interface AgentStatus {
+  ok: boolean;
+  detail: string;
+  authentication: "verified" | "unavailable" | "unverified";
+}
+
+export interface AgentAdapter {
+  enforcesSchema: boolean;
+  execute(task: AgentTask): Promise<AgentOutcome>;
+  status(workDir: string): Promise<AgentStatus>;
+}
+
+export abstract class CliAdapter {
+  constructor(private readonly bin: string, private readonly parentEnv: NodeJS.ProcessEnv) {}
+
+  protected run(options: Omit<RunOptions, "bin" | "env">) {
+    return runProcess({
+      ...options,
+      bin: this.bin,
+      env: withBinDirOnPath(baseChildEnv(this.parentEnv), this.bin),
+    });
+  }
+}
+
+export class ReviewerError extends Error {
+  constructor(message: string, readonly kind: "error" | "timeout" = "error") {
+    super(message);
+    this.name = "ReviewerError";
+  }
+}
+
+export function tail(text: string, lines = 8, maxChars = 1_500): string {
+  return text.trim().split("\n").slice(-lines).join("\n").slice(-maxChars);
+}
