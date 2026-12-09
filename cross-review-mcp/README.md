@@ -8,8 +8,8 @@ Claude から Codex と Gemini にコードレビューを依頼し、結果を�
 | インターフェース | MCP（stdio） |
 | 実装言語 | TypeScript（Node.js 20 以上） |
 | Codex 接続 | Codex CLI + ChatGPT OAuth（OpenAI API キーは使わない） |
-| Gemini 接続 | Gemini CLI + `GEMINI_API_KEY` |
-| Secrets 管理 | 1Password Environments（`.env` をローカルにマウント） |
+| Gemini 接続 | Antigravity CLI（`agy`）+ Google アカウント（Google AI Pro など）。フォールバックで Gemini CLI + `GEMINI_API_KEY` |
+| Secrets 管理 | agy はサインインを agy 自身が保持（このサーバーは触らない）。API キー方式のときは 1Password Environments（`.env` をローカルにマウント） |
 | 並列制御 | `Promise.allSettled` |
 | 出力形式 | JSON Schema（両者共通） |
 | 実行権限 | Read-only Sandbox |
@@ -20,7 +20,7 @@ Claude から Codex と Gemini にコードレビューを依頼し、結果を�
 | --- | --- |
 | `cross_review` | ファイル／ディレクトリ（と任意の diff）を Codex と Gemini に並列でレビューさせ、指摘を比較する |
 | `cross_check` | Claude 自身の分析（レビュー結果、バグの原因推定、修正案など）を両者に検証させる |
-| `cross_review_status` | CLI のインストール、Codex の ChatGPT ログイン、Gemini キーの取得可否、許可ディレクトリを確認する（キーの値は返さない） |
+| `cross_review_status` | CLI のインストール、Codex の ChatGPT ログイン、Gemini 側（agy のサインイン、または API キーの取得可否）、Gemini のバックエンド、許可ディレクトリを確認する（キーやトークンは返さない） |
 | `cross_review_quota` | Codex と Gemini の残り使用量を返す（下記「残り使用量」参照。キーやトークンは返さない） |
 
 ### 出力
@@ -73,9 +73,11 @@ Claude から Codex と Gemini にコードレビューを依頼し、結果を�
 | | 取れるもの | 取れないもの |
 | --- | --- | --- |
 | Codex（ChatGPT ログイン） | プランの使用枠（例: 5 時間枠・週枠）ごとの使用率／残り率とリセット時刻、Codex が返す場合はクレジット残高（`hasCredits` / `unlimited` / `balance`）とプラン種別 | 枠の絶対量（メッセージ数など。OpenAI は割合でしか返さない） |
-| Gemini（AI Studio の API キー） | このサーバーが送ったリクエスト数とトークン数（今日＝太平洋時間の日付／起動以降、モデル別）、最後に受けたクォータエラー（429）、AI Studio の制限・使用量ページの URL | 残りクォータ・残高（API キーで読める API もレスポンスヘッダーも無い。無料枠には前払いクレジット自体が無い） |
+| Gemini（agy、既定） | `agy usage --json` が返すサブスクリプションの枠ごとの残り率（Gemini Models の 5 時間枠・週枠など）とリセット時刻、agy 自身の表（`table`）、このサーバーが送ったリクエスト数とトークン数 | 枠の絶対量（agy は割合でしか返さない） |
+| Gemini（AI Studio の API キー、`GEMINI_BACKEND=gemini-cli`） | このサーバーが送ったリクエスト数とトークン数（今日＝太平洋時間の日付／起動以降、モデル別）、最後に受けたクォータエラー（429）、AI Studio の制限・使用量ページの URL | 残りクォータ・残高（API キーで読める API もレスポンスヘッダーも無い。無料枠には前払いクレジット自体が無い） |
 
 - Codex は `codex app-server` の `account/rateLimits/read`（Codex IDE 拡張と同じ JSON-RPC）で取得します。認証は Codex 自身が行い、このサーバーは `~/.codex/auth.json` もトークンも読みません。
+- agy は `agy usage --json` で取得します（会話は始めないのでクォータは消費しない）。agy の認証情報はこのサーバーは読みません。
 - Gemini のカウントはメモリ上だけで、MCP サーバーが再起動すると 0 に戻ります。AI Studio 側の実数は https://aistudio.google.com/rate-limit と https://aistudio.google.com/usage で確認してください。1 日の上限（RPD）は太平洋時間の 0 時にリセットされます。
 
 ## セキュリティ設計
@@ -86,7 +88,9 @@ Claude から Codex と Gemini にコードレビューを依頼し、結果を�
 - **CLI はファイルを直接読まない**: サーバーが許可済みファイルの内容をプロンプトに埋め込み、CLI は空の一時ディレクトリで動かす。
 - **Read-only**:
   - Codex: `codex exec --sandbox read-only -c approval_policy="never"`
-  - Gemini: `--approval-mode plan`（読み取り専用モード）、`-e none` と `--allowed-mcp-server-names` で拡張・MCP サーバーを読み込まない。`GEMINI_SANDBOX=1` で `--sandbox` も付く。
+  - Gemini（agy）: `--mode plan`（読み取り専用の検索・閲覧ツールのみ）に加えて、`--settings` でこの実行だけ `write_file(*)` `command(*)` `mcp(*)` `read_url(*)` `execute_url(*)` を deny。ヘッドレスでは承認を求められないので、承認が必要な操作も agy 自身が拒否する。`--disable-slash-commands` は agy 1.5 では plan モードを無効にしてしまうので使わない。
+  - Gemini（Gemini CLI）: `--approval-mode plan`（読み取り専用モード）、`-e none` と `--allowed-mcp-server-names` で拡張・MCP サーバーを読み込まない。`GEMINI_SANDBOX=1` で `--sandbox` も付く。
+- **agy の使い方は規約の範囲内**: [Antigravity FAQ](https://antigravity.google/docs/faq/) で許可されている「改変していない CLI をヘッドレス（`agy -p`）で実行」「別のハーネスからツール／サブエージェントとして呼ぶ」形だけを使う。インストール済みの `agy` をそのまま起動し、OAuth トークンなどの認証情報は読まない・渡さない（`GEMINI_API_KEY` も agy には渡さない）。1 回の呼び出しは 1 件の完結したコードレビュー依頼で、会話の継続や外部エージェントループの推論バックエンドとしての利用はしない。
 - **キーを渡す相手を限定**: 子プロセスには最小限の環境変数だけを渡す。`GEMINI_API_KEY` は Gemini にだけ。`OPENAI_API_KEY` / `CODEX_API_KEY` はどちらにも渡さず、Codex は `forced_login_method="chatgpt"` で ChatGPT ログインを強制。
 - **キーは出力・ログに出ない**: ツール結果とログ（stderr）はすべて、既知のキーの値とキー形式の文字列を伏せてから出す。`dotenv.config()` は stdout に書くことがあり MCP を壊すため使わず、`dotenv.parse()` だけを使う。
 
@@ -113,7 +117,19 @@ codex login status           # "Logged in using ChatGPT" と出ればOK
 
 API キーでログインしている場合は `codex logout` してから `codex login` し直してください。
 
-### 3. Gemini CLI と 1Password Environments
+### 3. Antigravity CLI（agy）にサインイン（既定）
+
+```sh
+~/.local/bin/agy --version      # 1.5.27 以上を想定
+~/.local/bin/agy                # 初回だけ対話モードで起動し、Google AI Pro のアカウントでサインイン
+~/.local/bin/agy usage          # Gemini Models の残りが表示されればOK
+```
+
+インストーラーは `~/.local/bin/agy` に置きます。`AGY_BIN` を省略するとサーバーはここを自動で使います。
+
+ヘッドレス実行は 1 回ごとに agy の会話として保存されます（`agy conversations list` で見える）。不要なら `agy conversations clean` で整理してください。
+
+### 3b. Gemini CLI と 1Password Environments（`GEMINI_BACKEND=gemini-cli` のときだけ）
 
 ```sh
 npm i -g @google/gemini-cli  # または brew install gemini-cli
@@ -137,7 +153,7 @@ npm i -g @google/gemini-cli  # または brew install gemini-cli
 Claude Desktop は最小限の PATH でサーバーを起動するので、すべて絶対パスで指定します。
 
 ```sh
-which node codex gemini
+which node codex; ls ~/.local/bin/agy
 ```
 
 ## Claude Desktop に登録
@@ -148,13 +164,12 @@ which node codex gemini
 {
   "mcpServers": {
     "cross-review": {
-      "command": "/Users/YOU/.homebrew/bin/node",
+      "command": "/opt/homebrew/bin/node",
       "args": ["/Users/YOU/Projects/ai-dev-tools/cross-review-mcp/dist/index.js"],
       "env": {
         "CROSS_REVIEW_ALLOWED_ROOTS": "/Users/YOU/Projects",
-        "CODEX_BIN": "/Users/YOU/.homebrew/bin/codex",
-        "GEMINI_BIN": "/Users/YOU/.homebrew/bin/gemini",
-        "GEMINI_ENV_FILE": "/Users/YOU/.config/cross-review/gemini.env"
+        "CODEX_BIN": "/opt/homebrew/bin/codex",
+        "AGY_BIN": "/Users/YOU/.local/bin/agy"
       }
     }
   }
@@ -166,15 +181,17 @@ which node codex gemini
 ## Claude Code に登録
 
 ```sh
+claude mcp remove cross-review --scope user 2>/dev/null
 claude mcp add cross-review --scope user \
   -e CROSS_REVIEW_ALLOWED_ROOTS="$HOME/Projects" \
   -e CODEX_BIN="$(which codex)" \
-  -e GEMINI_BIN="$(which gemini)" \
-  -e GEMINI_ENV_FILE="$HOME/.config/cross-review/gemini.env" \
-  -- "$(which node)" "$HOME/Projects/ai-dev-tools/cross-review-mcp/dist/index.js"
+  -e AGY_BIN="$HOME/.local/bin/agy" \
+  -- "$(which node)" "$HOME/Projects/chiyoppy/ai-dev-tools/cross-review-mcp/dist/index.js"
 
 claude mcp list   # cross-review が ✓ Connected になればOK
 ```
+
+API キー方式に戻すときは `-e GEMINI_BACKEND=gemini-cli -e GEMINI_BIN="$(which gemini)" -e GEMINI_ENV_FILE="$HOME/.config/cross-review/gemini.env"` を付けて登録し直します。
 
 Claude Code では 1 回の呼び出しが長くなるので、必要なら `MCP_TOOL_TIMEOUT` を延ばしてください（例: `MCP_TOOL_TIMEOUT=600000 claude`）。
 
@@ -195,10 +212,16 @@ MCP Inspector でも試せます: `npm run inspect`（環境変数は先に expo
 | --- | --- | --- |
 | `CROSS_REVIEW_ALLOWED_ROOTS` | （なし＝全拒否） | 読み取りを許可するディレクトリ。`:` 区切りで複数可、`~` 可 |
 | `CODEX_BIN` | `codex` | Codex CLI のパス |
-| `GEMINI_BIN` | `gemini` | Gemini CLI のパス |
-| `GEMINI_ENV_FILE` | （なし） | 1Password がマウントする `.env`。未指定時はサーバー自身の `GEMINI_API_KEY` を使う |
+| `GEMINI_BACKEND` | `agy` | `agy`（Antigravity CLI + Google アカウント）か `gemini-cli`（Gemini CLI + API キー） |
+| `AGY_BIN` | `~/.local/bin/agy`（無ければ `agy`） | Antigravity CLI のパス |
+| `AGY_MODEL` | agy の既定 | `agy models` の ID（例: `gemini-4-neon-high`） |
+| `AGY_EFFORT` | モデルの既定 | `none` / `low` / `medium` / `high` / `xhigh` / `max` |
+| `AGY_JSON_SCHEMA` | `true` | `--json-schema` で結果スキーマを agy に強制させる。`false` ならプロンプト内のスキーマだけで解析 |
+| `AGY_SANDBOX` | `false` | `true` で agy に `--sandbox` を付ける |
+| `GEMINI_BIN` | `gemini` | Gemini CLI のパス（`gemini-cli` のとき） |
+| `GEMINI_ENV_FILE` | （なし） | `gemini-cli` のとき、1Password がマウントする `.env`。未指定時はサーバー自身の `GEMINI_API_KEY` を使う |
 | `GEMINI_KEY_CACHE_TTL_SEC` | `600` | `GEMINI_ENV_FILE` から読んだキーをメモリに保持する秒数。`0` で毎回読む（読み取りの直列化は常に有効） |
-| `CODEX_MODEL` / `GEMINI_MODEL` | CLI の既定 | 使うモデル |
+| `CODEX_MODEL` / `GEMINI_MODEL` | CLI の既定 | 使うモデル（`GEMINI_MODEL` は `gemini-cli` のとき） |
 | `GEMINI_APPROVAL_MODE` | `plan` | `plan`（読み取り専用）か `default`。書き込みを許すモードは受け付けない |
 | `GEMINI_SANDBOX` | `false` | `true` で Gemini に `--sandbox` を付ける（macOS Seatbelt） |
 | `CROSS_REVIEW_TIMEOUT_SEC` | `300` | レビュアーごとのタイムアウト（ツール引数 `timeoutSec` で上書き可） |
@@ -211,6 +234,8 @@ MCP Inspector でも試せます: `npm run inspect`（環境変数は先に expo
 - **`Command not found: codex`**: `CODEX_BIN` / `GEMINI_BIN` を絶対パスに。
 - **Codex が認証エラー**: `codex login status` を確認し、ChatGPT でログインし直す。
 - **`Timed out reading env file`**: 1Password のロックを解除する。Environment の Destination が有効か確認する。
+- **`Gemini (agy) failed ... authentication required`**: ターミナルで `~/.local/bin/agy` を起動してサインインし直す。
+- **`Gemini (agy) returned an empty response`**: agy がツール（シェルなど）を使おうとして拒否されると、成功扱いでも空の応答になります。もう一度実行するか、`AGY_MODEL` を変えてください。
 - **`Gemini rejected the API key`**: 1Password Environment の `GEMINI_API_KEY` を確認。
 - **ログ**: Claude Desktop は `~/Library/Logs/Claude/mcp-server-cross-review.log`。キーは伏せ字で出ます。
 

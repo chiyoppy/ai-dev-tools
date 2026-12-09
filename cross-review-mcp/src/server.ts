@@ -5,7 +5,8 @@ import type { Config } from "./config.js";
 import { runCrossReview, type Deps } from "./orchestrator.js";
 import { resolveRoots } from "./pathGuard.js";
 import { GeminiUsageTracker } from "./quota/geminiUsage.js";
-import { geminiQuota, readCodexQuota, type QuotaReport } from "./quota/report.js";
+import { geminiQuota, readAgyQuota, readCodexQuota, type QuotaReport } from "./quota/report.js";
+import { AgyReviewer } from "./reviewers/agy.js";
 import { CodexReviewer } from "./reviewers/codex.js";
 import { GeminiReviewer } from "./reviewers/gemini.js";
 import type { Reviewer } from "./reviewers/types.js";
@@ -40,7 +41,12 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
   }
 
   const geminiUsage = new GeminiUsageTracker();
-  const reviewers = opts.reviewers ?? [new CodexReviewer(opts.config, env), new GeminiReviewer(opts.config, redactor, env, {}, geminiUsage)];
+  const gemini: Reviewer =
+    opts.config.geminiBackend === "agy"
+      ? new AgyReviewer(opts.config, redactor, env, geminiUsage)
+      : new GeminiReviewer(opts.config, redactor, env, {}, geminiUsage);
+  const reviewers = opts.reviewers ?? [new CodexReviewer(opts.config, env), gemini];
+  log(`Gemini backend: ${opts.config.geminiBackend}`);
   const deps: Deps = { config: opts.config, roots, reviewers, redactor, extraDenied, log };
 
   const server = new McpServer({ name: "cross-review", version: VERSION });
@@ -137,7 +143,7 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
     {
       title: "Check Codex and Gemini setup",
       description:
-        "Checks that both CLIs are installed and signed in (Codex via ChatGPT, Gemini key reachable through the 1Password-mounted .env) and lists the allowed directories. Never returns key values.",
+        "Checks that both CLIs are installed and signed in (Codex via ChatGPT; Gemini via the Antigravity CLI `agy` signed in with Google, or, with GEMINI_BACKEND=gemini-cli, Gemini CLI with the key from the 1Password-mounted .env) and lists the allowed directories and the Gemini backend. Never returns key or token values.",
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
@@ -145,6 +151,7 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
       const checks = await Promise.allSettled(reviewers.map((r) => r.status()));
       const status = {
         version: VERSION,
+        geminiBackend: opts.config.geminiBackend,
         allowedRoots: roots,
         reviewers: Object.fromEntries(
           reviewers.map((r, i) => {
@@ -162,7 +169,7 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
     {
       title: "Show remaining Codex and Gemini usage",
       description:
-        "Shows how much Codex and Gemini usage is left. Codex: the ChatGPT plan's usage windows (e.g. 5-hour and weekly) with percent used/remaining, reset times, and the credit balance when Codex reports one, read through `codex app-server`. Gemini: an AI Studio API key has no API for remaining quota or balance, so remaining is reported as unknown; instead it returns links to the AI Studio limit/usage pages, the requests and tokens this server sent today (Pacific time) and since it started, and the last quota (429) error seen. Never returns key or token values.",
+        "Shows how much Codex and Gemini usage is left. Codex: the ChatGPT plan's usage windows (e.g. 5-hour and weekly) with percent used/remaining, reset times, and the credit balance when Codex reports one, read through `codex app-server`. Gemini via agy (default): the Google AI Pro/Ultra quota rows from `agy usage --json` (model group, remaining, reset time). Gemini via an AI Studio API key (GEMINI_BACKEND=gemini-cli): there is no API for remaining quota, so remaining is unknown and links to the AI Studio pages are returned. Both Gemini modes also return the requests and tokens this server sent today (Pacific time) and since it started, and the last quota error seen. Never returns key or token values.",
       inputSchema: {},
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -170,7 +177,8 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
       const report: QuotaReport = {
         checkedAt: new Date().toISOString(),
         codex: await readCodexQuota(opts.config, env, VERSION),
-        gemini: geminiQuota(geminiUsage),
+        gemini:
+          opts.config.geminiBackend === "agy" ? await readAgyQuota(opts.config, env, geminiUsage) : geminiQuota(geminiUsage),
       };
       const safe = redactor.redactDeep(report);
       return { content: [{ type: "text" as const, text: JSON.stringify(safe, null, 2) }] };
