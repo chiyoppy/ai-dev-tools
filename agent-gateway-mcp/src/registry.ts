@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { AgentLock } from "./agentLock.js";
 import { AgyAdapter } from "./adapters/agy.js";
 import { CodexAdapter } from "./adapters/codex.js";
 import type { AgentAdapter, AgentTask, Permission } from "./adapters/types.js";
@@ -25,14 +26,19 @@ export interface AgentProfile {
   adapter: AgentAdapter;
 }
 
+/** Longest a task may run (timeoutSec is capped at 1800 s). */
+const MAX_TASK_MS = 1_800_000;
+
 export class AgentRegistry {
   readonly profiles: readonly AgentProfile[];
   readonly defaultReview: readonly ReviewAgentId[] = REVIEW_AGENT_IDS;
   readonly defaultDelegate: AgentId = "codex";
-  private readonly active = new Set<AgentId>();
+  /** One task per agent at a time; later tasks wait (in this process and across processes). */
+  private readonly lock: AgentLock;
   private readonly statusChecks = new Map<AgentId, ReturnType<AgentAdapter["status"]>>();
 
   constructor(config: Config, env: NodeJS.ProcessEnv) {
+    this.lock = new AgentLock(config.lockDir, MAX_TASK_MS * 2 + 5_000);
     this.profiles = [
       {
         id: "codex", reviewer: "codex", provider: "openai", model: config.codexModel, effort: config.codexEffort,
@@ -70,15 +76,9 @@ export class AgentRegistry {
     if (!profile.permissions.includes(task.permission)) {
       throw new Error(`${profile.id} does not support ${task.permission}`);
     }
-    if (this.active.has(profile.id)) {
-      throw new Error(`${profile.id} is busy. Retry after the current task completes.`);
-    }
-    this.active.add(profile.id);
-    try {
-      return await this.inScratch((workDir) => profile.adapter.execute({ ...task, workDir }));
-    } finally {
-      this.active.delete(profile.id);
-    }
+    // A task in another process may run up to MAX_TASK_MS; after that, go ahead without the lock.
+    return this.lock.run(profile.id, MAX_TASK_MS + 10_000,
+      () => this.inScratch((workDir) => profile.adapter.execute({ ...task, workDir })));
   }
 
   async status(profile: AgentProfile) {

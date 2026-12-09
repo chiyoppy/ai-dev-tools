@@ -1,0 +1,78 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { AgentLock } from "../src/agentLock.js";
+
+let dir: string;
+beforeEach(async () => {
+  dir = await fs.mkdtemp(path.join(os.tmpdir(), "agent-lock-"));
+});
+afterEach(async () => {
+  await fs.rm(dir, { recursive: true, force: true });
+});
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function tracker() {
+  let running = 0;
+  let peak = 0;
+  const order: number[] = [];
+  const task = (n: number, ms = 30) => async () => {
+    running++;
+    peak = Math.max(peak, running);
+    await sleep(ms);
+    order.push(n);
+    running--;
+    return n;
+  };
+  return { task, order, peak: () => peak };
+}
+
+describe("AgentLock", () => {
+  it("runs one task per agent at a time in arrival order, and others in parallel", async () => {
+    const lock = new AgentLock(dir, 60_000);
+    const t = tracker();
+    const other = tracker();
+    const results = await Promise.all([
+      lock.run("codex", 5_000, t.task(1)),
+      lock.run("codex", 5_000, t.task(2)),
+      lock.run("codex", 5_000, t.task(3)),
+      lock.run("antigravity", 5_000, other.task(9)),
+    ]);
+    expect(results).toEqual([1, 2, 3, 9]);
+    expect(t.order).toEqual([1, 2, 3]);
+    expect(t.peak()).toBe(1);
+  });
+
+  it("keeps the queue moving when a task fails", async () => {
+    const lock = new AgentLock(dir, 60_000);
+    const failed = lock.run("codex", 5_000, async () => { throw new Error("boom"); });
+    const next = lock.run("codex", 5_000, async () => "ok");
+    await expect(failed).rejects.toThrow("boom");
+    await expect(next).resolves.toBe("ok");
+  });
+
+  it("serializes across instances (separate processes) through the lock directory", async () => {
+    const t = tracker();
+    await Promise.all([
+      new AgentLock(dir, 60_000).run("codex", 5_000, t.task(1, 60)),
+      new AgentLock(dir, 60_000).run("codex", 5_000, t.task(2, 60)),
+    ]);
+    expect(t.peak()).toBe(1);
+  });
+
+  it("takes over a lock whose owner has exited", async () => {
+    await fs.mkdir(path.join(dir, "codex.lock"));
+    await fs.writeFile(path.join(dir, "codex.lock", "pid"), "999999999");
+    const started = Date.now();
+    await expect(new AgentLock(dir, 60_000).run("codex", 5_000, async () => "ok")).resolves.toBe("ok");
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it("goes ahead without the lock after waiting waitMs", async () => {
+    await fs.mkdir(path.join(dir, "codex.lock"));
+    await fs.writeFile(path.join(dir, "codex.lock", "pid"), String(process.pid));
+    await expect(new AgentLock(dir, 60_000).run("codex", 300, async () => "ok")).resolves.toBe("ok");
+  });
+});

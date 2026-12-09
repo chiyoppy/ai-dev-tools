@@ -23,7 +23,7 @@ Claude Code や Claude Desktop から Codex と Antigravity に作業を依頼�
 
 `antigravity-opus` は Antigravity のサブスクリプション枠（`agy usage` の「Claude and GPT models」）で Claude Opus 5.5 を動かし、Claude 側の使用量を使わずに作業を委譲するためのプロファイルです。`review` と `cross_check` には参加しません。agy のモデル ID は effort の接尾辞を持ち、`--effort` と食い違うと agy が実行を拒否するため、起動時に `AGY_OPUS_MODEL` と `AGY_OPUS_EFFORT` の整合性を確認します。`status` は `agy models` にそのモデルがあるかも確認します。
 
-レビューとクロスチェックの既定は両方です。委譲の既定は Codex の `read-only` です。各サーバープロセスでは、エージェントごとに同時に1件を実行できます。使用量は CodexBar で確認してください。
+レビューとクロスチェックの既定は両方です。委譲の既定は Codex の `read-only` です。同じエージェントは同時に1件だけ実行し、後から来た依頼はエラーにせず順番待ちします。Claude の別セッション（別プロセス）との間でも、`AGENT_GATEWAY_LOCK_DIR` のロックで順番を揃えます。待ち時間はタイムアウトに含めません。ロックの持ち主が終了していれば引き継ぎ、相手の実行が上限（1800 秒）を超えても空かなければロックなしで実行します。使用量は CodexBar で確認してください。
 
 ### 認証と権限
 
@@ -98,5 +98,6 @@ claude mcp add agent-gateway-mcp --scope user \
 | `AGY_OPUS_MODEL` / `AGY_OPUS_EFFORT` | `claude-opus-5-5-high` / `high`。接尾辞と effort を揃える |
 | `AGY_JSON_SCHEMA` / `AGY_SANDBOX` | `true` / `false`。追加の端末サンドボックスはオプション |
 | `AGENT_GATEWAY_LEGACY_TOOLS` | `true` |
+| `AGENT_GATEWAY_LOCK_DIR` | `~/.cache/agent-gateway-mcp`。エージェントごとの実行ロック |
 
 移行後は `status` と、小さなファイルへの `review` を実行して接続を確認できます。

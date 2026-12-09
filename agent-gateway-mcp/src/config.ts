@@ -17,6 +17,8 @@ export interface Config {
   agySandbox: boolean;
   agyJsonSchema: boolean;
   legacyTools: boolean;
+  /** Directory for the per-agent cross-process locks. */
+  lockDir: string;
   defaultTimeoutMs: number;
   maxFiles: number;
   maxFileBytes: number;
@@ -89,6 +91,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     agySandbox: enabled(env.AGY_SANDBOX, false),
     agyJsonSchema: enabled(env.AGY_JSON_SCHEMA, true),
     legacyTools: enabled(env.AGENT_GATEWAY_LEGACY_TOOLS, true),
+    lockDir: env.AGENT_GATEWAY_LOCK_DIR?.trim()
+      ? path.resolve(expandHome(env.AGENT_GATEWAY_LOCK_DIR.trim()))
+      : path.join(env.HOME?.trim() || os.homedir(), ".cache", "agent-gateway-mcp"),
     defaultTimeoutMs: Math.min(1800, positiveInt(gateway("TIMEOUT_SEC"), "AGENT_GATEWAY_TIMEOUT_SEC", 300)) * 1000,
     maxFiles: positiveInt(gateway("MAX_FILES"), "AGENT_GATEWAY_MAX_FILES", 50),
     maxFileBytes: positiveInt(gateway("MAX_FILE_BYTES"), "AGENT_GATEWAY_MAX_FILE_BYTES", 200_000),

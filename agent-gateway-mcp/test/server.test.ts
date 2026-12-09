@@ -45,6 +45,7 @@ function env(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
     AGENT_GATEWAY_ALLOWED_ROOTS: root,
     CODEX_BIN: path.join(bin, "fake-codex.mjs"),
     AGY_BIN: path.join(bin, "fake-agy.mjs"),
+    AGENT_GATEWAY_LOCK_DIR: path.join(tmp, "locks"),
     ...extra,
   };
 }
@@ -123,6 +124,13 @@ describe("review gateway", () => {
     const out = response.structuredContent as CrossReviewOutput;
     expect(out.results[0]).toMatchObject({ reviewer: "gemini", status: "ok" });
     expect(out.results[0]!.findings).toHaveLength(2);
+  });
+
+  it("queues concurrent reviews of the same agents instead of failing", async () => {
+    const options = env();
+    const { deps } = await createServer({ config: loadConfig(options), env: options });
+    const outs = await Promise.all([1, 2, 3].map(() => runCrossReview({ mode: "review", paths: [file] }, deps)));
+    for (const out of outs) expect(out.results.map((item) => item.status)).toEqual(["ok", "ok"]);
   });
 
   it("times out one agent and retains the other report", async () => {
