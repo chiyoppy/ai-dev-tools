@@ -10,6 +10,7 @@ import { ReviewerError, type Reviewer } from "./reviewers/types.js";
 
 export interface CrossReviewRequest {
   mode: PromptInput["mode"];
+  kind?: PromptInput["kind"];
   paths: string[];
   instructions?: string;
   diff?: string;
@@ -97,7 +98,7 @@ export async function runCrossReview(req: CrossReviewRequest, deps: Deps): Promi
   const active = deps.reviewers.filter((r) => wanted.has(r.name));
   const timeoutMs = req.timeoutSec ? req.timeoutSec * 1000 : config.defaultTimeoutMs;
 
-  const input: PromptInput = { mode: req.mode, files, instructions: req.instructions, diff: req.diff, claim: req.claim };
+  const input: PromptInput = { mode: req.mode, kind: req.kind, files, instructions: req.instructions, diff: req.diff, claim: req.claim };
   const prompt = (r: Reviewer) => buildPrompt(input, { inlineSchema: !r.enforcesSchema });
 
   deps.log(`${req.mode}: ${files.length} file(s), reviewers=${active.map((r) => r.name).join(",")}`);

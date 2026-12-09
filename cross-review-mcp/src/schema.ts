@@ -32,7 +32,7 @@ export const MODEL_OUTPUT_JSON_SCHEMA = {
           file: { type: "string", description: "Absolute path exactly as given in the input, or \"\" if not file-specific." },
           line: { type: ["integer", "null"], description: "1-based line number, or null if not line-specific." },
           title: { type: "string", description: "One-line summary of the issue." },
-          message: { type: "string", description: "Why it is a problem and what happens." },
+          message: { type: "string", description: "The concrete trigger (who does what, in which state) and what happens to the user or the data." },
           suggestion: { type: ["string", "null"], description: "Concrete fix, or null." },
         },
       },

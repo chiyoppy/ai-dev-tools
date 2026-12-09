@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { Config } from "./config.js";
 import { runCrossReview, type Deps } from "./orchestrator.js";
 import { resolveRoots } from "./pathGuard.js";
+import { REVIEW_KINDS } from "./prompt.js";
 import { GeminiUsageTracker } from "./quota/geminiUsage.js";
 import { geminiQuota, readAgyQuota, readCodexQuota, type QuotaReport } from "./quota/report.js";
 import { AgyReviewer } from "./reviewers/agy.js";
@@ -90,7 +91,17 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
         "Ask Codex (OpenAI) and Gemini (Google) to review the same code in parallel. Both run read-only and return findings in one shared schema (severity, file, line, title, message, suggestion), plus a comparison of where they agree and differ. If one reviewer fails or times out, the other's result is still returned and the failed one has status and error set.",
       inputSchema: {
         paths: pathsParam,
-        instructions: z.string().max(10_000).optional().describe("What to focus on, e.g. 'concurrency in the cache layer'."),
+        kind: z
+          .enum(REVIEW_KINDS)
+          .optional()
+          .describe('What is under review: "code" (default), "design" (a design document) or "test_plan" (a verification plan). Each has its own review criteria.'),
+        instructions: z
+          .string()
+          .max(10_000)
+          .optional()
+          .describe(
+            "Context and focus for the reviewers: what the product is and who uses it, what is out of scope, decisions and accepted risks, and for a follow-up round the earlier findings and what was changed for each.",
+          ),
         diff: z.string().max(500_000).optional().describe("Optional unified diff; the review then focuses on these changes."),
         reviewers: reviewersParam,
         timeoutSec: timeoutParam,
@@ -101,6 +112,7 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
     async (args) =>
       run({
         mode: "review",
+        kind: args.kind,
         paths: args.paths,
         instructions: args.instructions,
         diff: args.diff,
