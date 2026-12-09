@@ -19,6 +19,9 @@ Claude Code や Claude Desktop から Codex と Antigravity に作業を依頼�
 | --- | --- | --- | --- |
 | `codex` | `gpt-6.2-sol` | `medium` | `read-only`、`workspace-write` |
 | `antigravity` | `gemini-4-neon-high` | `high` | `read-only` |
+| `antigravity-opus` | `claude-opus-5-5-high` | `high` | `read-only`（`delegate` 専用） |
+
+`antigravity-opus` は Antigravity のサブスクリプション枠（`agy usage` の「Claude and GPT models」）で Claude Opus 5.5 を動かし、Claude 側の使用量を使わずに作業を委譲するためのプロファイルです。`review` と `cross_check` には参加しません。agy のモデル ID は effort の接尾辞を持ち、`--effort` と食い違うと agy が実行を拒否するため、起動時に `AGY_OPUS_MODEL` と `AGY_OPUS_EFFORT` の整合性を確認します。`status` は `agy models` にそのモデルがあるかも確認します。
 
 レビューとクロスチェックの既定は両方です。委譲の既定は Codex の `read-only` です。各サーバープロセスでは、エージェントごとに同時に1件を実行できます。使用量は CodexBar で確認してください。
 
@@ -92,6 +95,7 @@ claude mcp add agent-gateway-mcp --scope user \
 | `AGENT_GATEWAY_MAX_FILES` / `AGENT_GATEWAY_MAX_FILE_BYTES` / `AGENT_GATEWAY_MAX_TOTAL_BYTES` | 50 / 200,000 / 1,000,000 |
 | `CODEX_MODEL` / `CODEX_EFFORT` | `gpt-6.2-sol` / `medium` |
 | `AGY_MODEL` / `AGY_EFFORT` | `gemini-4-neon-high` / `high` |
+| `AGY_OPUS_MODEL` / `AGY_OPUS_EFFORT` | `claude-opus-5-5-high` / `high`。接尾辞と effort を揃える |
 | `AGY_JSON_SCHEMA` / `AGY_SANDBOX` | `true` / `false`。追加の端末サンドボックスはオプション |
 | `AGENT_GATEWAY_LEGACY_TOOLS` | `true` |
 

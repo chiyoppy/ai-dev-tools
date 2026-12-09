@@ -47,8 +47,14 @@ const READ_ONLY_SETTINGS = JSON.stringify({
 export class AgyAdapter extends CliAdapter implements AgentAdapter {
   readonly enforcesSchema = false;
 
-  constructor(private readonly config: Config, env: NodeJS.ProcessEnv) {
+  private readonly model?: string;
+  private readonly effort?: string;
+
+  /** model/effort default to the Gemini review profile (AGY_MODEL / AGY_EFFORT). */
+  constructor(private readonly config: Config, env: NodeJS.ProcessEnv, profile?: { model?: string; effort?: string }) {
     super(config.agyBin, env);
+    this.model = profile ? profile.model : config.agyModel;
+    this.effort = profile ? profile.effort : config.agyEffort;
   }
 
   buildArgs(timeoutMs: number, schemaFile?: string): string[] {
@@ -68,8 +74,8 @@ export class AgyAdapter extends CliAdapter implements AgentAdapter {
       `${printTimeoutSec}s`,
     ];
     if (schemaFile) args.push("--json-schema", schemaFile);
-    if (this.config.agyModel) args.push("--model", this.config.agyModel);
-    if (this.config.agyEffort) args.push("--effort", this.config.agyEffort);
+    if (this.model) args.push("--model", this.model);
+    if (this.effort) args.push("--effort", this.effort);
     if (this.config.agySandbox) args.push("--sandbox");
     return args;
   }
@@ -140,6 +146,9 @@ export class AgyAdapter extends CliAdapter implements AgentAdapter {
       const models = await this.run({ args: ["models"], cwd: workDir, timeoutMs: 15_000 });
       if (models.timedOut || models.code !== 0 || !models.stdout.trim()) {
         return { ok: false, authentication: "unavailable", detail: "Antigravity model discovery failed. Open agy and verify Google sign-in." };
+      }
+      if (this.model && !models.stdout.split(/\s+/).includes(this.model)) {
+        return { ok: false, authentication: "unverified", detail: `Model ${this.model} is not in \`agy models\`. Check the plan or the model setting.` };
       }
       return {
         ok: true,

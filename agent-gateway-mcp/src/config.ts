@@ -12,6 +12,8 @@ export interface Config {
   agyBin: string;
   agyModel?: string;
   agyEffort?: string;
+  agyOpusModel?: string;
+  agyOpusEffort?: string;
   agySandbox: boolean;
   agyJsonSchema: boolean;
   legacyTools: boolean;
@@ -50,12 +52,28 @@ function effort(value: string | undefined, name: string, fallback: string): stri
   return result;
 }
 
+/**
+ * agy model ids such as claude-opus-5-5-high carry their effort, and agy refuses a run
+ * whose --effort differs from it. Catch the mismatch at startup.
+ */
+function checkModelEffort(model: string | undefined, effort: string | undefined, modelVar: string, effortVar: string): void {
+  const suffix = model ? /-(low|medium|high|xhigh|max)$/.exec(model)?.[1] : undefined;
+  if (suffix && effort && suffix !== effort) {
+    throw new Error(`${modelVar}=${model} has effort "${suffix}" but ${effortVar} is "${effort}"; make them match`);
+  }
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const gateway = (key: string) => env[`AGENT_GATEWAY_${key}`] ?? env[`CROSS_REVIEW_${key}`];
   const defaultAgyBin = path.join(env.HOME?.trim() || os.homedir(), ".local", "bin", "agy");
   const agyModel = env.AGY_MODEL?.trim() || "gemini-4-neon-high";
   const agyEffort = effort(env.AGY_EFFORT, "AGY_EFFORT", "high");
   const codexEffort = effort(env.CODEX_EFFORT, "CODEX_EFFORT", "medium");
+  const agyOpusModelRaw = env.AGY_OPUS_MODEL?.trim() || "claude-opus-5-5-high";
+  const agyOpusModel = agyOpusModelRaw.toLowerCase() === "default" ? undefined : agyOpusModelRaw;
+  const agyOpusEffortRaw = effort(env.AGY_OPUS_EFFORT, "AGY_OPUS_EFFORT", "high");
+  const agyOpusEffort = agyOpusEffortRaw === "default" ? undefined : agyOpusEffortRaw;
+  checkModelEffort(agyOpusModel, agyOpusEffort, "AGY_OPUS_MODEL", "AGY_OPUS_EFFORT");
   return {
     allowedRoots: roots(gateway("ALLOWED_ROOTS")),
     writableRoots: roots(env.AGENT_GATEWAY_WRITABLE_ROOTS),
@@ -66,6 +84,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     agyBin: env.AGY_BIN?.trim() ? expandHome(env.AGY_BIN.trim()) : fs.existsSync(defaultAgyBin) ? defaultAgyBin : "agy",
     agyModel: agyModel.toLowerCase() === "default" ? undefined : agyModel,
     agyEffort: agyEffort === "default" ? undefined : agyEffort,
+    agyOpusModel,
+    agyOpusEffort,
     agySandbox: enabled(env.AGY_SANDBOX, false),
     agyJsonSchema: enabled(env.AGY_JSON_SCHEMA, true),
     legacyTools: enabled(env.AGENT_GATEWAY_LEGACY_TOOLS, true),

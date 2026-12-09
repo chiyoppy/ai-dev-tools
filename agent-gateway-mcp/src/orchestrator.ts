@@ -5,7 +5,7 @@ import { buildPrompt, type PromptInput } from "./prompt.js";
 import type { Redactor } from "./secrets.js";
 import type { Comparison, CrossReviewOutput, Finding, ReviewerName, ReviewerResult } from "./schema.js";
 import { ReviewerError } from "./adapters/types.js";
-import type { AgentId, AgentProfile, AgentRegistry } from "./registry.js";
+import type { AgentProfile, AgentRegistry, ReviewAgentId } from "./registry.js";
 
 export interface CrossReviewRequest {
   mode: PromptInput["mode"];
@@ -15,7 +15,7 @@ export interface CrossReviewRequest {
   diff?: string;
   claim?: string;
   reviewers?: ReviewerName[];
-  agents?: AgentId[];
+  agents?: ReviewAgentId[];
   timeoutSec?: number;
 }
 
@@ -60,7 +60,7 @@ export function compareFindings(codex: ReviewerResult | undefined, gemini: Revie
   };
 }
 
-async function runOne(profile: AgentProfile, prompt: string, timeoutMs: number, deps: Deps): Promise<ReviewerResult> {
+async function runOne(profile: AgentProfile & { reviewer: ReviewerName }, prompt: string, timeoutMs: number, deps: Deps): Promise<ReviewerResult> {
   const started = Date.now();
   const result = await deps.registry.execute(profile, { kind: "review", prompt, timeoutMs, permission: "read-only" });
   if (!("output" in result)) throw new ReviewerError("The adapter did not return a review report.");

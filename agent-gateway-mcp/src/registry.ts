@@ -7,12 +7,17 @@ import type { AgentAdapter, AgentTask, Permission } from "./adapters/types.js";
 import type { Config } from "./config.js";
 import type { ReviewerName } from "./schema.js";
 
-export const AGENT_IDS = ["codex", "antigravity"] as const;
+/** Agents that take part in review and cross_check (one per reviewer slot). */
+export const REVIEW_AGENT_IDS = ["codex", "antigravity"] as const;
+/** Every agent; antigravity-opus is for delegate only. */
+export const AGENT_IDS = [...REVIEW_AGENT_IDS, "antigravity-opus"] as const;
 export type AgentId = (typeof AGENT_IDS)[number];
+export type ReviewAgentId = (typeof REVIEW_AGENT_IDS)[number];
 
 export interface AgentProfile {
   id: AgentId;
-  reviewer: ReviewerName;
+  /** Reviewer slot in review results; null for delegate-only profiles. */
+  reviewer: ReviewerName | null;
   provider: "openai" | "google";
   model: string | null;
   effort: string | null;
@@ -22,7 +27,7 @@ export interface AgentProfile {
 
 export class AgentRegistry {
   readonly profiles: readonly AgentProfile[];
-  readonly defaultReview: readonly AgentId[] = AGENT_IDS;
+  readonly defaultReview: readonly ReviewAgentId[] = REVIEW_AGENT_IDS;
   readonly defaultDelegate: AgentId = "codex";
   private readonly active = new Set<AgentId>();
   private readonly statusChecks = new Map<AgentId, ReturnType<AgentAdapter["status"]>>();
@@ -37,6 +42,13 @@ export class AgentRegistry {
         id: "antigravity", reviewer: "gemini", provider: "google", model: config.agyModel ?? null, effort: config.agyEffort ?? null,
         permissions: ["read-only"], adapter: new AgyAdapter(config, env),
       },
+      {
+        // Claude Opus through the user's Google plan in agy, so delegated work does not use Claude's own limits.
+        id: "antigravity-opus", reviewer: null, provider: "google",
+        model: config.agyOpusModel ?? null, effort: config.agyOpusEffort ?? null,
+        permissions: ["read-only"],
+        adapter: new AgyAdapter(config, env, { model: config.agyOpusModel, effort: config.agyOpusEffort }),
+      },
     ];
   }
 
@@ -46,10 +58,11 @@ export class AgentRegistry {
     return profile;
   }
 
-  reviewAgents(agents?: AgentId[], reviewers?: ReviewerName[]): AgentProfile[] {
+  reviewAgents(agents?: ReviewAgentId[], reviewers?: ReviewerName[]): (AgentProfile & { reviewer: ReviewerName })[] {
     if (agents && reviewers) throw new Error("Supply either agents or reviewers.");
-    const ids = agents ?? reviewers?.map((name) => name === "gemini" ? "antigravity" : "codex") ?? this.defaultReview;
-    return this.profiles.filter((profile) => ids.includes(profile.id));
+    const ids: readonly AgentId[] = agents ?? reviewers?.map((name) => name === "gemini" ? "antigravity" : "codex") ?? this.defaultReview;
+    return this.profiles.filter((profile): profile is AgentProfile & { reviewer: ReviewerName } =>
+      profile.reviewer !== null && ids.includes(profile.id));
   }
 
   async execute(profile: AgentProfile, task: Omit<Extract<AgentTask, { permission: "read-only" }>, "workDir"> |

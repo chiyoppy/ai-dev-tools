@@ -7,7 +7,7 @@ import { resolveRoots } from "./pathGuard.js";
 import { runDelegate } from "./delegate.js";
 import { REVIEW_KINDS } from "./prompt.js";
 import { PERMISSIONS } from "./adapters/types.js";
-import { AGENT_IDS, AgentRegistry } from "./registry.js";
+import { AGENT_IDS, AgentRegistry, REVIEW_AGENT_IDS } from "./registry.js";
 import { CrossReviewOutputShape, REVIEWERS } from "./schema.js";
 import { Redactor } from "./secrets.js";
 
@@ -38,7 +38,7 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
   const deps: Deps = { config: opts.config, roots, registry, deniedPaths, redactor, log };
 
   const server = new McpServer({ name: "agent-gateway-mcp", version: VERSION });
-  const agentsParam = z.array(z.enum(AGENT_IDS)).min(1).max(AGENT_IDS.length).optional()
+  const agentsParam = z.array(z.enum(REVIEW_AGENT_IDS)).min(1).max(REVIEW_AGENT_IDS.length).optional()
     .describe("Agent profiles. The defaults are listed by status.");
   const result = (value: Record<string, unknown>) => {
     const safe = redactor.redactDeep(value);
@@ -154,10 +154,11 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
     "delegate",
     {
       title: "Delegate a bounded task to an external agent",
-      description: "Assign a self-contained task to one agent. Read-only is the default. Workspace-write requires a Codex profile, an explicitly allowed checkout and a workspace path.",
+      description: "Assign a self-contained task to one agent. Read-only is the default. Workspace-write requires a Codex profile, an explicitly allowed checkout and a workspace path. Agent antigravity-opus runs Claude Opus (effort high) through Antigravity, read-only; use it only when the user asks for agy, Antigravity or Opus through agy.",
       inputSchema: {
         task: z.string().trim().min(1).max(50_000),
-        agent: z.enum(AGENT_IDS).optional(),
+        agent: z.enum(AGENT_IDS).optional()
+          .describe('codex (default; read-only or workspace-write), antigravity (Gemini, read-only) or antigravity-opus (Claude Opus through agy, read-only).'),
         permission: z.enum(PERMISSIONS).optional(),
         workspace: z.string().max(4096).optional(),
         paths: pathsParam.optional(),
@@ -205,7 +206,8 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
       return result({
         ...status,
         geminiBackend: "agy",
-        reviewers: Object.fromEntries(profiles.map((profile) => [profile.reviewer, profile.connection])),
+        reviewers: Object.fromEntries(profiles.filter((profile) => profile.reviewer !== null)
+          .map((profile) => [profile.reviewer, profile.connection])),
       });
     },
   );

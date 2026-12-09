@@ -14,7 +14,7 @@ if (args[0] === "--version") {
 
 if (args[0] === "models") {
   if (mode === "nologin") process.exit(1);
-  process.stdout.write("gemini-4-neon-high\n");
+  process.stdout.write("gemini-4-neon-high\nclaude-opus-5-5-low\nclaude-opus-5-5-medium\nclaude-opus-5-5-high\n");
   process.exit(0);
 }
 
@@ -43,7 +43,8 @@ if (args.includes("--disable-slash-commands")) problems.push("--disable-slash-co
 if (args.includes("--dangerously-skip-permissions")) problems.push("permissions skipped");
 const deny = JSON.parse(get("--settings") ?? "{}").permissions?.deny ?? [];
 for (const d of ["read_file(*)", "write_file(*)", "command(*)", "mcp(*)"]) if (!deny.includes(d)) problems.push(`missing deny ${d}`);
-if (get("--model") !== "gemini-4-neon-high" || get("--effort") !== "high") problems.push("not Neon/high");
+const model = get("--model");
+if (!["gemini-4-neon-high", "claude-opus-5-5-high"].includes(model) || get("--effort") !== "high") problems.push("not Neon/high or Opus/high");
 if (process.env.GEMINI_API_KEY) problems.push("Gemini key passed to agy");
 if (process.env.OPENAI_API_KEY) problems.push("OpenAI key leaked into agy env");
 const isReview = !stdin.includes("Task:\n");
@@ -63,7 +64,7 @@ if (mode === "denied") {
 }
 
 if (!isReview) {
-  result({ status: "SUCCESS", response: "Delegated analysis." });
+  result({ status: "SUCCESS", response: `Delegated analysis by ${model}.` });
   process.exit(0);
 }
 const file = /FILE: (\S+)/.exec(stdin)?.[1] ?? "";

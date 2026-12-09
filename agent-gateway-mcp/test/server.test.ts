@@ -140,6 +140,7 @@ describe("review gateway", () => {
       agents: [
         { id: "codex", effort: "medium", connection: { authentication: "verified" } },
         { id: "antigravity", effort: "high", connection: { authentication: "unverified" } },
+        { id: "antigravity-opus", model: "claude-opus-5-5-high", effort: "high", connection: { ok: true } },
       ],
     });
     expect(JSON.stringify(response)).not.toContain(secret);
@@ -153,6 +154,19 @@ describe("delegation", () => {
       const response = await client.callTool({ name: "delegate", arguments: { task: "Summarize the file.", paths: [file], agent } });
       expect(response.structuredContent).toMatchObject({ agent, permission: "read-only", status: "ok" });
     }
+  });
+
+  it("runs Claude Opus through agy for delegate only", async () => {
+    const client = await connect();
+    const response = await client.callTool({ name: "delegate", arguments: { task: "Summarize the file.", paths: [file], agent: "antigravity-opus" } });
+    expect(response.structuredContent).toMatchObject({
+      agent: "antigravity-opus", model: "claude-opus-5-5-high", permission: "read-only", status: "ok",
+      response: "Delegated analysis by claude-opus-5-5-high.",
+    });
+    const write = await client.callTool({ name: "delegate", arguments: { task: "Edit.", agent: "antigravity-opus", permission: "workspace-write", workspace } });
+    expect(write.isError).toBe(true);
+    const review = await client.callTool({ name: "review", arguments: { paths: [file], agents: ["antigravity-opus"] } });
+    expect(review.isError).toBe(true);
   });
 
   it("requires a separately enabled workspace, exact root and compatible adapter", async () => {
