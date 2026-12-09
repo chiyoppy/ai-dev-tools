@@ -40,7 +40,7 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
   }
 
   const geminiUsage = new GeminiUsageTracker();
-  const reviewers = opts.reviewers ?? [new CodexReviewer(opts.config, env), new GeminiReviewer(opts.config, redactor, env, geminiUsage)];
+  const reviewers = opts.reviewers ?? [new CodexReviewer(opts.config, env), new GeminiReviewer(opts.config, redactor, env, {}, geminiUsage)];
   const deps: Deps = { config: opts.config, roots, reviewers, redactor, extraDenied, log };
 
   const server = new McpServer({ name: "cross-review", version: VERSION });
