@@ -4,6 +4,8 @@ import { z } from "zod";
 import type { Config } from "./config.js";
 import { runCrossReview, type Deps } from "./orchestrator.js";
 import { resolveRoots } from "./pathGuard.js";
+import { GeminiUsageTracker } from "./quota/geminiUsage.js";
+import { geminiQuota, readCodexQuota, type QuotaReport } from "./quota/report.js";
 import { CodexReviewer } from "./reviewers/codex.js";
 import { GeminiReviewer } from "./reviewers/gemini.js";
 import type { Reviewer } from "./reviewers/types.js";
@@ -37,7 +39,8 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
     extraDenied.push(await fs.realpath(opts.config.geminiEnvFile).catch(() => opts.config.geminiEnvFile!));
   }
 
-  const reviewers = opts.reviewers ?? [new CodexReviewer(opts.config, env), new GeminiReviewer(opts.config, redactor, env)];
+  const geminiUsage = new GeminiUsageTracker();
+  const reviewers = opts.reviewers ?? [new CodexReviewer(opts.config, env), new GeminiReviewer(opts.config, redactor, env, {}, geminiUsage)];
   const deps: Deps = { config: opts.config, roots, reviewers, redactor, extraDenied, log };
 
   const server = new McpServer({ name: "cross-review", version: VERSION });
@@ -151,6 +154,26 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
         ),
       };
       return { content: [{ type: "text" as const, text: redactor.redact(JSON.stringify(status, null, 2)) }] };
+    },
+  );
+
+  server.registerTool(
+    "cross_review_quota",
+    {
+      title: "Show remaining Codex and Gemini usage",
+      description:
+        "Shows how much Codex and Gemini usage is left. Codex: the ChatGPT plan's usage windows (e.g. 5-hour and weekly) with percent used/remaining, reset times, and the credit balance when Codex reports one, read through `codex app-server`. Gemini: an AI Studio API key has no API for remaining quota or balance, so remaining is reported as unknown; instead it returns links to the AI Studio limit/usage pages, the requests and tokens this server sent today (Pacific time) and since it started, and the last quota (429) error seen. Never returns key or token values.",
+      inputSchema: {},
+      annotations: { readOnlyHint: true, openWorldHint: true },
+    },
+    async () => {
+      const report: QuotaReport = {
+        checkedAt: new Date().toISOString(),
+        codex: await readCodexQuota(opts.config, env, VERSION),
+        gemini: geminiQuota(geminiUsage),
+      };
+      const safe = redactor.redactDeep(report);
+      return { content: [{ type: "text" as const, text: JSON.stringify(safe, null, 2) }] };
     },
   );
 
