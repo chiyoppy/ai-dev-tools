@@ -68,7 +68,7 @@ if (get("--input-format") !== "stream-json" || get("--output-format") !== "strea
 if (args.includes("--disable-slash-commands")) problems.push("--disable-slash-commands turns plan mode off");
 if (args.includes("--dangerously-skip-permissions")) problems.push("permissions skipped");
 const deny = JSON.parse(get("--settings") ?? "{}").permissions?.deny ?? [];
-for (const d of ["write_file(*)", "command(*)", "mcp(*)"]) if (!deny.includes(d)) problems.push(`missing deny ${d}`);
+for (const d of ["read_file(*)", "write_file(*)", "command(*)", "mcp(*)"]) if (!deny.includes(d)) problems.push(`missing deny ${d}`);
 if (process.env.GEMINI_API_KEY) problems.push("Gemini key passed to agy");
 if (process.env.OPENAI_API_KEY) problems.push("OpenAI key leaked into agy env");
 if (!stdin.includes('"ReviewModelOutput"')) problems.push("schema not in prompt");

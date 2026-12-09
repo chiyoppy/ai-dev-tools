@@ -88,7 +88,7 @@ Claude から Codex と Gemini にコードレビューを依頼し、結果を�
 - **CLI はファイルを直接読まない**: サーバーが許可済みファイルの内容をプロンプトに埋め込み、CLI は空の一時ディレクトリで動かす。
 - **Read-only**:
   - Codex: `codex exec --sandbox read-only -c approval_policy="never"`
-  - Gemini（agy）: `--mode plan`（読み取り専用の検索・閲覧ツールのみ）に加えて、`--settings` でこの実行だけ `write_file(*)` `command(*)` `mcp(*)` `read_url(*)` `execute_url(*)` を deny。ヘッドレスでは承認を求められないので、承認が必要な操作も agy 自身が拒否する。`--disable-slash-commands` は agy 1.5 では plan モードを無効にしてしまうので使わない。
+  - Gemini（agy）: `--mode plan`（読み取り専用の検索・閲覧ツールのみ）に加えて、`--settings` でこの実行だけ `read_file(*)` `write_file(*)` `command(*)` `mcp(*)` `read_url(*)` `execute_url(*)` を deny。ヘッドレスでは承認を求められないので、承認が必要な操作も agy 自身が拒否する。`--disable-slash-commands` は agy 1.5 では plan モードを無効にしてしまうので使わない。
   - Gemini（Gemini CLI）: `--approval-mode plan`（読み取り専用モード）、`-e none` と `--allowed-mcp-server-names` で拡張・MCP サーバーを読み込まない。`GEMINI_SANDBOX=1` で `--sandbox` も付く。
 - **agy の使い方は規約の範囲内**: [Antigravity FAQ](https://antigravity.google/docs/faq/) で許可されている「改変していない CLI をヘッドレス（`agy -p`）で実行」「別のハーネスからツール／サブエージェントとして呼ぶ」形だけを使う。インストール済みの `agy` をそのまま起動し、OAuth トークンなどの認証情報は読まない・渡さない（`GEMINI_API_KEY` も agy には渡さない）。1 回の呼び出しは 1 件の完結したコードレビュー依頼で、会話の継続や外部エージェントループの推論バックエンドとしての利用はしない。
 - **キーを渡す相手を限定**: 子プロセスには最小限の環境変数だけを渡す。`GEMINI_API_KEY` は Gemini にだけ。`OPENAI_API_KEY` / `CODEX_API_KEY` はどちらにも渡さず、Codex は `forced_login_method="chatgpt"` で ChatGPT ログインを強制。
@@ -214,7 +214,7 @@ MCP Inspector でも試せます: `npm run inspect`（環境変数は先に expo
 | `CODEX_BIN` | `codex` | Codex CLI のパス |
 | `GEMINI_BACKEND` | `agy` | `agy`（Antigravity CLI + Google アカウント）か `gemini-cli`（Gemini CLI + API キー） |
 | `AGY_BIN` | `~/.local/bin/agy`（無ければ `agy`） | Antigravity CLI のパス |
-| `AGY_MODEL` | agy の既定 | `agy models` の ID（例: `gemini-4-neon-high`） |
+| `AGY_MODEL` | agy の既定 | `agy models` の ID（例: `gemini-4-hydrogen-high`）。ヘッドレスでは受け付けないモデルがある（AI Pro で `gemini-4-carbon-high` は "not recognized" だった） |
 | `AGY_EFFORT` | モデルの既定 | `none` / `low` / `medium` / `high` / `xhigh` / `max` |
 | `AGY_JSON_SCHEMA` | `true` | `--json-schema` で結果スキーマを agy に強制させる。`false` ならプロンプト内のスキーマだけで解析 |
 | `AGY_SANDBOX` | `false` | `true` で agy に `--sandbox` を付ける |

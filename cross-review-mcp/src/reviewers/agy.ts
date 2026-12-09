@@ -9,12 +9,14 @@ import type { Redactor } from "../secrets.js";
 import { ReviewerError, tail, type ReviewContext, type ReviewOutcome, type Reviewer } from "./types.js";
 
 /**
- * Per-run settings (never saved by agy): deny every action that could change
- * anything or reach outside, on top of plan mode. Deny wins over any allow rule
+ * Per-run settings (never saved by agy): deny every tool that reads files, changes
+ * anything or reaches outside, on top of plan mode. The files under review are in
+ * the prompt, so the agent needs no tools; without read_file(*) plan mode could
+ * still read files outside the scratch directory (e.g. in the home directory). Deny wins over any allow rule
  * in the user's own settings.json.
  */
 const READ_ONLY_SETTINGS = JSON.stringify({
-  permissions: { deny: ["write_file(*)", "command(*)", "mcp(*)", "read_url(*)", "execute_url(*)"] },
+  permissions: { deny: ["read_file(*)", "write_file(*)", "command(*)", "mcp(*)", "read_url(*)", "execute_url(*)"] },
 });
 
 /**
