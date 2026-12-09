@@ -66,7 +66,7 @@ describe("cross_review over MCP", () => {
   it("lists the tools", async () => {
     const client = await connect(env());
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name).sort()).toEqual(["cross_check", "cross_review", "cross_review_quota", "cross_review_status"]);
+    expect(tools.map((t) => t.name).sort()).toEqual(["agy_subagent", "cross_check", "cross_review", "cross_review_quota", "cross_review_status"]);
   });
 
   it("runs both reviewers and compares their findings", async () => {

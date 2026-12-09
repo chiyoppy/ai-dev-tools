@@ -13,6 +13,7 @@ import { GeminiReviewer } from "./reviewers/gemini.js";
 import type { Reviewer } from "./reviewers/types.js";
 import { CrossReviewOutputShape, REVIEWERS } from "./schema.js";
 import { Redactor } from "./secrets.js";
+import { runAgySubagent } from "./subagent/agySubagent.js";
 
 export const VERSION = "0.1.0";
 
@@ -194,6 +195,40 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
       };
       const safe = redactor.redactDeep(report);
       return { content: [{ type: "text" as const, text: JSON.stringify(safe, null, 2) }] };
+    },
+  );
+
+  server.registerTool(
+    "agy_subagent",
+    {
+      title: "Run a subagent on Claude Opus through agy",
+      description:
+        "Hands one self-contained task to the Antigravity CLI (agy), which carries it out on its own as a subagent on Claude Opus 5.5 (effort high by default) under the user's Google AI plan, so it does not use the caller's Claude usage limits. " +
+        "Use this ONLY when the user explicitly asks for a subagent, sub-session or delegated task to run on agy / Antigravity (e.g. \"agy でサブエージェント\", \"run this on agy\"). Never use it on your own initiative, and never as a replacement for your normal subagents. " +
+        "The task must be complete on its own: agy cannot see this conversation, so include the goal, the relevant file paths, constraints and the expected shape of the answer. " +
+        "agy works in `cwd` (must be inside the allowed directories) with its own file tools. Read-only by default; set allowWrites only when the user asked for the subagent to change files, and review its changes afterwards. Shell commands, MCP tools and web access are always denied. " +
+        "Returns agy's final answer plus status, model, usage and any denied actions. One call is one run; nothing is continued between calls.",
+      inputSchema: {
+        task: z.string().min(1).max(200_000).describe("The complete task for the subagent, including all context it needs."),
+        cwd: z.string().describe("Absolute directory agy works in (its workspace). Must be inside the allowed directories."),
+        allowWrites: z
+          .boolean()
+          .optional()
+          .describe("Let agy edit and create files inside cwd (mode accept-edits). Default false (read-only, mode plan). Set only when the user asked for changes."),
+        timeoutSec: z.number().int().min(30).max(3600).optional().describe("Timeout in seconds. Default from server config (900)."),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    },
+    async (args) => {
+      try {
+        const out = await runAgySubagent(args, { config: opts.config, roots, extraDenied, redactor, env });
+        log(`agy_subagent done: ${out.status}, ${out.mode}, ${out.cwd}`);
+        return { content: [{ type: "text" as const, text: JSON.stringify(out, null, 2) }] };
+      } catch (e) {
+        const message = redactor.redact(e instanceof Error ? e.message : String(e));
+        log(`agy_subagent failed: ${message}`);
+        return { content: [{ type: "text" as const, text: message }], isError: true };
+      }
     },
   );
 

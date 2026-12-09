@@ -20,6 +20,12 @@ export interface Config {
   agyModel?: string;
   /** --effort for agy. Default high; "default" = the model's own default. */
   agyEffort?: string;
+  /** Model for agy_subagent (default Claude Opus through agy); undefined = agy's own default. */
+  agySubagentModel?: string;
+  /** --effort for agy_subagent. Default high. */
+  agySubagentEffort?: string;
+  /** Default timeout of one agy_subagent run, in seconds. */
+  agySubagentTimeoutSec: number;
   /** Pass --sandbox (terminal sandbox) to agy. */
   agySandbox: boolean;
   /** Pass the shared result schema with --json-schema so agy enforces it. */
@@ -98,6 +104,23 @@ const AGY_EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"];
 export const DEFAULT_AGY_MODEL = "gemini-4-neon-high";
 export const DEFAULT_AGY_EFFORT = "high";
 
+export const DEFAULT_AGY_SUBAGENT_MODEL = "claude-opus-5-5-high";
+export const DEFAULT_AGY_SUBAGENT_EFFORT = "high";
+
+function optionalModel(raw: string | undefined, fallback: string): string | undefined {
+  const v = raw?.trim();
+  if (!v) return fallback;
+  return v.toLowerCase() === "default" ? undefined : v;
+}
+
+function effortFromEnv(env: NodeJS.ProcessEnv, name: string, fallback: string): string | undefined {
+  const raw = env[name]?.trim().toLowerCase();
+  if (!raw) return fallback;
+  if (raw === "default") return undefined;
+  if (!AGY_EFFORTS.includes(raw)) throw new Error(`${name} must be one of ${AGY_EFFORTS.join(", ")} (got "${raw}")`);
+  return raw;
+}
+
 function agyModelFromEnv(env: NodeJS.ProcessEnv): string | undefined {
   const raw = env.AGY_MODEL?.trim();
   if (!raw) return DEFAULT_AGY_MODEL;
@@ -112,6 +135,17 @@ function agyEffortFromEnv(env: NodeJS.ProcessEnv): string | undefined {
   return raw;
 }
 
+/**
+ * agy model ids such as claude-opus-5-5-high carry their effort; agy refuses a run
+ * whose --effort differs ("conflicts with --effort=..."), so catch that at startup.
+ */
+function checkModelEffort(model: string | undefined, effort: string | undefined, modelVar: string, effortVar: string): void {
+  const m = model ? /-(low|medium|high|xhigh|max)$/.exec(model) : null;
+  if (m && effort && m[1] !== effort) {
+    throw new Error(`${modelVar}=${model} has effort "${m[1]}" but ${effortVar} is "${effort}"; make them match`);
+  }
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const rootsRaw = env.CROSS_REVIEW_ALLOWED_ROOTS ?? "";
   const allowedRoots = rootsRaw
@@ -119,6 +153,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     .map((s) => s.trim())
     .filter(Boolean)
     .map((s) => path.resolve(expandHome(s)));
+
+  const agySubagentModel = optionalModel(env.AGY_SUBAGENT_MODEL, DEFAULT_AGY_SUBAGENT_MODEL);
+  const agySubagentEffort = effortFromEnv(env, "AGY_SUBAGENT_EFFORT", DEFAULT_AGY_SUBAGENT_EFFORT);
+  checkModelEffort(agySubagentModel, agySubagentEffort, "AGY_SUBAGENT_MODEL", "AGY_SUBAGENT_EFFORT");
 
   return {
     allowedRoots,
@@ -128,6 +166,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     agyBin: env.AGY_BIN?.trim() ? expandHome(env.AGY_BIN.trim()) : defaultAgyBin(env),
     agyModel: agyModelFromEnv(env),
     agyEffort: agyEffortFromEnv(env),
+    agySubagentModel,
+    agySubagentEffort,
+    agySubagentTimeoutSec: intFromEnv(env, "AGY_SUBAGENT_TIMEOUT_SEC", 900),
     agySandbox: boolFromEnv(env, "AGY_SANDBOX", false),
     agyJsonSchema: boolFromEnv(env, "AGY_JSON_SCHEMA", true),
     codexModel: env.CODEX_MODEL?.trim() || undefined,

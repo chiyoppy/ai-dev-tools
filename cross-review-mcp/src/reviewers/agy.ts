@@ -189,7 +189,7 @@ export interface AgyEnvelope {
   denied_actions?: unknown;
 }
 
-function errorText(err: unknown): string | undefined {
+export function errorText(err: unknown): string | undefined {
   if (!err) return undefined;
   if (typeof err === "string") return err;
   if (typeof err === "object") {

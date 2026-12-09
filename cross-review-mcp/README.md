@@ -22,6 +22,28 @@ Claude から Codex と Gemini にコードレビューを依頼し、結果を�
 | `cross_check` | Claude 自身の分析（レビュー結果、バグの原因推定、修正案など）を両者に検証させる |
 | `cross_review_status` | CLI のインストール、Codex の ChatGPT ログイン、Gemini 側（agy のサインイン、または API キーの取得可否）、Gemini のバックエンド、許可ディレクトリを確認する（キーやトークンは返さない） |
 | `cross_review_quota` | Codex と Gemini の残り使用量を返す（下記「残り使用量」参照。キーやトークンは返さない） |
+| `agy_subagent` | 完結したタスク 1 件を agy に渡し、agy が Claude Opus 5.5（effort high）で自分で実行した結果を返す。ユーザーが「agy で」と明示したときだけ使う（下記「agy サブエージェント」参照） |
+
+### agy サブエージェント（`agy_subagent`）
+
+Claude Code の usage limit を節約するため、ユーザーが明示的に頼んだときだけ、サブエージェントの作業を Antigravity CLI（agy）の Claude Opus 5.5 に任せます。agy の Claude 枠（`agy usage` の「Claude and GPT models」）を使い、Claude 側の枠は使いません。
+
+- 既定は `--model claude-opus-5-5-high --effort high`。agy のモデル ID は effort の接尾辞を持ち、`--effort` と食い違うと agy が拒否するので、起動時に整合性を確認します。
+- 引数: `task`（agy に渡す完結した依頼文。agy はこの会話を見られないので、目的・対象ファイル・制約・答えの形まで書く）、`cwd`（作業ディレクトリ。`CROSS_REVIEW_ALLOWED_ROOTS` の中だけ）、`allowWrites`（既定 `false`）、`timeoutSec`（既定 900 秒）。
+- 既定は読み取り専用（`--mode plan`、`write_file(*)` も deny）。`allowWrites: true` のときだけ `--mode accept-edits` で `cwd` 内のファイル編集を許します。どちらでもシェル、MCP、URL は deny で、`~/.ssh` `~/.config` `~/.claude` `~/.gemini` `~/Library/Keychains` などは読み書きとも deny です。
+- 返り値: agy の最終回答（`response`）、`status`、`model`、`effort`、`mode`、`usage`、`deniedActions`、`conversationId`。
+- 規約: 改変していない agy をヘッドレスで起動し、1 回の呼び出しは agy が自分のツールで最後までやり切る 1 件のタスクです。会話の継続や、外部のエージェントループの推論バックエンドとしての利用はしません。agy の認証情報は読みません。
+
+Claude Code に「いつ使うか」を伝えるため、`~/.claude/CLAUDE.md` に次を足しておくと確実です（ツールの説明にも同じことが書いてあります）。
+
+```markdown
+## agy サブエージェント
+- サブエージェント／サブセッションを「agy で」「Antigravity で」と私が明示したときだけ、Task ツールの代わりに MCP ツール `agy_subagent`（cross-review）を使う。明示がなければ通常どおり Claude のサブエージェントを使う。
+- agy 側のモデルは Claude Opus 5.5、effort high（サーバーの既定のまま。変えない）。
+- agy はこの会話を見られないので、`task` には目的・対象ファイルの絶対パス・制約・返してほしい形を全部書く。`cwd` は対象リポジトリのルート。
+- ファイルを変更させるのは私が変更を頼んだときだけ（`allowWrites: true`）。終わったら `git diff` で変更を確認して報告する。
+- agy はシェルを使えないので、テストやビルドは自分で実行する。
+```
 
 ### レビューの観点と判定（`cross_review`）
 
@@ -114,6 +136,7 @@ Claude から Codex と Gemini にコードレビューを依頼し、結果を�
   - Gemini（Gemini CLI）: `--approval-mode plan`（読み取り専用モード）、`-e none` と `--allowed-mcp-server-names` で拡張・MCP サーバーを読み込まない。`GEMINI_SANDBOX=1` で `--sandbox` も付く。
 - **agy の使い方は規約の範囲内**: [Antigravity FAQ](https://antigravity.google/docs/faq/) で許可されている「改変していない CLI をヘッドレス（`agy -p`）で実行」「別のハーネスからツール／サブエージェントとして呼ぶ」形だけを使う。インストール済みの `agy` をそのまま起動し、OAuth トークンなどの認証情報は読まない・渡さない（`GEMINI_API_KEY` も agy には渡さない）。1 回の呼び出しは 1 件の完結したコードレビュー依頼で、会話の継続や外部エージェントループの推論バックエンドとしての利用はしない。
 - **キーを渡す相手を限定**: 子プロセスには最小限の環境変数だけを渡す。`GEMINI_API_KEY` は Gemini にだけ。`OPENAI_API_KEY` / `CODEX_API_KEY` はどちらにも渡さず、Codex は `forced_login_method="chatgpt"` で ChatGPT ログインを強制。
+- **`agy_subagent` は例外的に agy がファイルを直接読む**: タスクの性質上、agy は `cwd`（許可リスト内）で自分のファイルツールを使います。上記の秘密ファイルの拒否はサーバー側のファイル収集にしか効かないので、ホーム配下の秘密の場所は agy の `--settings` の deny で塞いでいます。`cwd` の中にある `.env` などは agy から読める点に注意してください。
 - **キーは出力・ログに出ない**: ツール結果とログ（stderr）はすべて、既知のキーの値とキー形式の文字列を伏せてから出す。`dotenv.config()` は stdout に書くことがあり MCP を壊すため使わず、`dotenv.parse()` だけを使う。
 
 注意: Codex の read-only サンドボックスは書き込みとネットワークを止めますが、ディスクの読み取りは止めません。このサーバーは「ツールを使わず、渡した内容だけでレビューせよ」と指示し、空ディレクトリで実行することで影響を抑えています。
@@ -225,6 +248,7 @@ Claude に次のように頼みます。
 2. 「`~/Projects/app/src/cache.ts` を cross_review で見て、Codex と Gemini の指摘を比べて」
 3. 「さっきのバグの原因分析を cross_check で検証して」
 4. 「Codex と Gemini の残りを cross_review_quota で教えて」
+5. 「agy でサブエージェントを立てて、`~/Projects/app` の README の要点をまとめて」→ `agy_subagent` が呼ばれ、`model` が `claude-opus-5-5-high` になっているか確認
 
 MCP Inspector でも試せます: `npm run inspect`（環境変数は先に export しておく）。
 
@@ -238,6 +262,9 @@ MCP Inspector でも試せます: `npm run inspect`（環境変数は先に expo
 | `AGY_BIN` | `~/.local/bin/agy`（無ければ `agy`） | Antigravity CLI のパス |
 | `AGY_MODEL` | `gemini-4-neon-high` | `agy models` の ID。`default` で agy 自身の既定。ヘッドレスでは受け付けないモデルがある（AI Pro で `gemini-4-carbon-high` は "not recognized"、Neon と Hydrogen は可） |
 | `AGY_EFFORT` | `high` | `none` / `low` / `medium` / `high` / `xhigh` / `max`。`default` でモデルの既定 |
+| `AGY_SUBAGENT_MODEL` | `claude-opus-5-5-high` | `agy_subagent` のモデル（`agy models` の ID）。`default` で agy 自身の既定 |
+| `AGY_SUBAGENT_EFFORT` | `high` | `agy_subagent` の `--effort`。モデル ID の接尾辞（`-low` / `-medium` / `-high`）と一致させる |
+| `AGY_SUBAGENT_TIMEOUT_SEC` | `900` | `agy_subagent` 1 回のタイムアウト（ツール引数 `timeoutSec` で上書き可） |
 | `AGY_JSON_SCHEMA` | `true` | `--json-schema` で結果スキーマを agy に強制させる。`false` ならプロンプト内のスキーマだけで解析 |
 | `AGY_SANDBOX` | `false` | `true` で agy に `--sandbox` を付ける |
 | `GEMINI_BIN` | `gemini` | Gemini CLI のパス（`gemini-cli` のとき） |
@@ -259,6 +286,8 @@ MCP Inspector でも試せます: `npm run inspect`（環境変数は先に expo
 - **`Gemini (agy) failed ... authentication required`**: ターミナルで `~/.local/bin/agy` を起動してサインインし直す。
 - **`Gemini (agy) returned an empty response`**: agy がツール（シェルなど）を使おうとして拒否されると、成功扱いでも空の応答になります。もう一度実行するか、`AGY_MODEL` を変えてください。
 - **`Gemini rejected the API key`**: 1Password Environment の `GEMINI_API_KEY` を確認。
+- **`agy subagent failed ... conflicts with --effort`**: `AGY_SUBAGENT_MODEL` の接尾辞と `AGY_SUBAGENT_EFFORT` を揃える。
+- **`agy_subagent` の `deniedActions` に `command` がある**: agy がシェルを使おうとして拒否されています。テストやビルドは Claude Code 側で実行し、agy には読み書きだけを任せてください。
 - **ログ**: Claude Desktop は `~/Library/Logs/Claude/mcp-server-cross-review.log`。キーは伏せ字で出ます。
 
 ## 開発
