@@ -13,6 +13,17 @@ You are the orchestrator. Before you hand work to anyone else (an `Agent` subage
 - If the user names a model for one task, that wins over the file for that task.
 - If a seat cannot run (the agent is not ready in `status`, the model is not offered, write delegation is not available for a task that must edit), say so and use the next seat in the row. Do not silently replace it with the session model.
 
+## The reviewer is never the author's vendor
+
+Design and implementation are reviewed by a model of a different vendor from the one that made them. This is the point of the whole setup; do not trade it away for speed.
+
+- Track who made each piece of work: you, a `claude ...` seat, `codex`, or `antigravity` with the model it ran. Anthropic is one vendor: you, every Claude subagent, and a Claude model run through `antigravity` all count as the author's vendor for Claude-made work.
+- Work you or a Claude seat made goes to `review` or `cross_check` with `codex` and `antigravity` on a Gemini model. Your own read of it, or a Claude subagent's, does not count as the review.
+- Work `codex` made is reviewed with `agents: ["antigravity"]` (Gemini) and by you or a Claude seat. Work Gemini made is reviewed with `agents: ["codex"]` and by you or a Claude seat. Never send work back to the vendor that wrote it for its review.
+- In a panel (`arena`, `interrogate`), a seat does not judge or review its own vendor's candidate.
+- If no other-vendor reviewer can run, say that the work was not independently reviewed. Do not call it reviewed.
+- In your report, name the author and the reviewer of each piece of work with their models.
+
 ## pstack seats
 
 In Claude Code, pstack runs a non-Claude model slug on the session model, and `setup-pstack` writes such a seat as `inherit-parent` in `~/.claude/rules/pstack-models.md`. In a panel role that seat only repeats the parent model. Replace it as below, with the agents and models that `agent-gateway-models.md` gives for the role. Claude seats (`fable`, `opus`, `sonnet`, `haiku`) stay `Agent` subagents exactly as the skill says. Do not edit `pstack-models.md` for this.

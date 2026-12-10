@@ -12,11 +12,21 @@ Without a model the agent's default from `status` is used.
 
 | Work | Seats |
 | --- | --- |
-| Implementation handed off (one task, one worktree) | `codex` |
+| Implementation handed off (one task, one worktree) | `claude opus high` |
 | Parallel candidates (`arena runners`) | `claude fable high`, `claude opus high`, `codex`, `antigravity` |
 | Judge of candidates (`arena cross-judge pool`) | `codex` or `antigravity` (a vendor other than the leading candidate's) |
 | Adversarial review (`interrogate reviewers`) | `claude fable high`, `claude opus high`, `codex` |
-| Code review and second opinion (`review`, `cross_check`) | `codex`, `antigravity` |
+| Code review and second opinion (`review`, `cross_check`) | `codex`, `antigravity` (see the rule below) |
 | Many parallel workers (`swarm workers`) | `claude opus high` |
 | Research and exploration (read-only) | `claude opus high` |
 | Anything else split off | `claude opus high` |
+
+## The reviewer is never the author's vendor
+
+Whoever designed or implemented a piece of work does not review it, and neither does another model of the same vendor. Vendors here are Anthropic (every `claude ...` seat, the orchestrator itself, and a Claude model run through `antigravity`), OpenAI (`codex`) and Google (Gemini through `antigravity`).
+
+- Work made by a Claude seat or by the orchestrator is reviewed by `codex` and by Gemini through `antigravity`.
+- Work made by `codex` is reviewed by Gemini through `antigravity` and by a Claude seat.
+- Work made by Gemini through `antigravity` is reviewed by `codex` and by a Claude seat.
+
+A review seat of the author's vendor is skipped for that piece of work. If that leaves no reviewer, the work is reported as not reviewed.
