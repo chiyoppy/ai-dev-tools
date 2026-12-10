@@ -1,4 +1,6 @@
+import { realpathSync } from "node:fs";
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { redactSecretPatterns } from "./secrets.js";
 
@@ -38,11 +40,28 @@ const DENIED_DIR_SEGMENTS = new Set([
   ".codex",
   ".gemini",
   ".antigravity",
-  ".claude",
   ".1password",
   ".password-store",
   ".git",
 ]);
+
+/**
+ * `.claude` holds two different things. In the home directory it is Claude Code's own data
+ * (credentials, settings, transcripts) and is never read. In a project it also holds files that
+ * are part of the work: skills, rules, commands, agent definitions, and the worktrees Claude Code
+ * creates. Only those subdirectories are readable; settings files next to them are not.
+ */
+const CLAUDE_DIR = ".claude";
+const READABLE_PROJECT_CLAUDE_DIRS = new Set(["skills", "rules", "commands", "agents", "worktrees"]);
+
+function homeDirs(): string[] {
+  const home = os.homedir();
+  try {
+    return [...new Set([home, realpathSync(home)])];
+  } catch {
+    return [home];
+  }
+}
 
 /** Directories skipped while walking (not secret, just noise). */
 const SKIPPED_WALK_DIRS = new Set([
@@ -111,7 +130,7 @@ const DENIED_BASENAME_PATTERNS: RegExp[] = [
 
 /** Codex workspace rules also cover management files that should stay untouched during delegation. */
 export const WORKSPACE_DENY_PATTERNS = [
-  ...[...DENIED_DIR_SEGMENTS, ...DENIED_BASENAMES, ".agents", ".mcp.json"].map((name) => `**/${name}`),
+  ...[...DENIED_DIR_SEGMENTS, CLAUDE_DIR, ...DENIED_BASENAMES, ".agents", ".mcp.json"].map((name) => `**/${name}`),
   ...[...DENIED_EXTENSIONS].map((extension) => `**/*${extension}`),
   "**/.env.*", "**/*.env", "**/id_*", "**/service*account*.json", "**/secret*.yaml",
   "**/secret*.yml", "**/secret*.json", "**/secret*.toml", "**/secret*.ini", "**/*.tfstate.*", "**/.config/gcloud",
@@ -128,6 +147,17 @@ export function secretReason(p: string): string | null {
   }
   if (DENIED_DIR_SEGMENTS.has(base)) return `protected directory (${base})`;
   const lower = segments.map((s) => s.toLowerCase());
+  const homes = homeDirs().map((home) => path.join(home, CLAUDE_DIR).toLowerCase());
+  for (let i = 0; i < lower.length; i++) {
+    if (lower[i] !== CLAUDE_DIR) continue;
+    const dir = (path.sep + segments.slice(0, i + 1).join(path.sep)).toLowerCase();
+    if (homes.includes(dir)) return "inside a protected directory (~/.claude)";
+    // The directory itself, and anything in it outside the readable subdirectories.
+    const next = lower[i + 1];
+    if (next === undefined || !READABLE_PROJECT_CLAUDE_DIRS.has(next)) {
+      return "Claude Code settings (.claude); only skills, rules, commands, agents and worktrees in a project are readable";
+    }
+  }
   for (let i = 0; i < lower.length - 1; i++) {
     if (lower[i] === ".config" && lower[i + 1] === "gcloud") return "inside a protected directory (.config/gcloud)";
   }
@@ -140,7 +170,7 @@ export function secretReason(p: string): string | null {
   return null;
 }
 
-function isWithin(child: string, root: string): boolean {
+export function isWithin(child: string, root: string): boolean {
   const rel = path.relative(root, child);
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }
@@ -245,6 +275,8 @@ export async function collectFiles(
     for (const e of entries) {
       const child = path.join(dir, e.name);
       if (e.isDirectory() && SKIPPED_WALK_DIRS.has(e.name)) continue;
+      // Walking a repository must not pull in every worktree under .claude; ask for those paths by name.
+      if (e.isDirectory() && e.name.toLowerCase() === CLAUDE_DIR) continue;
       let real: string;
       try {
         real = await checkPath(child, roots, extraDenied);

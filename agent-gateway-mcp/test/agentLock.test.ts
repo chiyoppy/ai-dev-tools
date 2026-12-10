@@ -108,4 +108,27 @@ describe("AgentLock", () => {
     await Promise.all([running, next]);
     expect(t.order).toEqual([2]);
   });
+
+  it("runs up to `slots` tasks at once, in arrival order, in one process and across processes", async () => {
+    const lock = new AgentLock(dir);
+    const t = tracker();
+    await Promise.all([1, 2, 3, 4, 5].map((n) => lock.run("codex", 5_000, t.task(n, 40), { slots: 2 })));
+    expect(t.peak()).toBe(2);
+    expect(t.order).toEqual([1, 2, 3, 4, 5]);
+
+    const across = tracker();
+    await Promise.all([1, 2, 3].map((n) => new AgentLock(dir).run("codex", 5_000, across.task(n, 80), { slots: 2 })));
+    expect(across.peak()).toBe(2);
+    expect((await fs.readdir(dir)).filter((name) => name.endsWith(".lock"))).toEqual([]);
+  });
+
+  it("uses a second slot while the first is held, and takes over a slot whose owner has exited", async () => {
+    await fs.mkdir(path.join(dir, "codex.lock"));
+    await fs.writeFile(path.join(dir, "codex.lock", "pid"), String(process.pid));
+    await fs.mkdir(path.join(dir, "codex.1.lock"));
+    await fs.writeFile(path.join(dir, "codex.1.lock", "pid"), "999999999");
+    const task = async () => (await fs.readdir(dir)).sort();
+    await expect(new AgentLock(dir).run("codex", 5_000, task, { slots: 2, required: true })).resolves.toEqual(["codex.1.lock", "codex.lock"]);
+    await expect(new AgentLock(dir).run("codex", 25, task, { slots: 1, required: true })).rejects.toThrow("Agent lock wait timed out");
+  });
 });

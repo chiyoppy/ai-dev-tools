@@ -12,8 +12,8 @@ This directory is the maintained source for verifying what an MCP client can do 
 ## Driving conventions
 
 - `D` stands for `.claude/skills/verify-agent-gateway/scripts/drive.mjs`. Run from the repository root.
-- Every recipe starts from a fresh `setup` unless its preconditions say otherwise. `delegate-write` leaves `changed.txt` in the checkout.
-- Treat every command as literal. Keep the JSON quoting and the `{repo}`, `{file}`, `{workspace}` placeholders unchanged.
+- Every recipe starts from a fresh `setup` unless its preconditions say otherwise. `delegate-write` leaves `changed.txt` in the checkout, and the worktree writes leave files in the worktree.
+- Treat every command as literal. Keep the JSON quoting and the `{repo}`, `{file}`, `{workspace}`, `{gitrepo}`, `{worktree}` placeholders unchanged.
 - Stand-in CLIs are the default. Use `--codex real` or `--agy real` only when the user asks.
 - Give each call a `--label` that names the sub-feature, so the evidence file names itself.
 
@@ -39,7 +39,7 @@ Keep implementation detail out of the map. Name tool names, arguments, required 
 
 ## Features
 
-- [Review](./review.md) covers the parallel two-agent review, the comparison, path refusal, and partial results when one agent fails or times out.
+- [Review](./review.md) covers the parallel two-agent review, the comparison, path refusal, a diff taken by reference, and partial results when one agent fails or times out.
 - [Cross-check](./cross-check.md) covers verifying a claim with or without files, and choosing agents.
-- [Delegate](./delegate.md) covers read-only delegation to each agent, and workspace-write delegation with its gates and its effect on disk.
-- [Status](./status.md) covers the agent profiles, sign-in checks and permitted roots.
+- [Delegate](./delegate.md) covers read-only delegation to each agent, workspace-write delegation to a listed checkout and to a linked worktree with their gates and effect on disk, and progress messages.
+- [Status](./status.md) covers the agent profiles, sign-in checks, concurrency, permitted roots and where writes are allowed.

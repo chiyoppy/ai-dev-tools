@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -145,10 +147,10 @@ describe("review gateway", () => {
     const client = await connect();
     const response = await client.callTool({ name: "status", arguments: {} });
     expect(response.structuredContent).toMatchObject({
-      defaultReview: ["codex", "antigravity"], writableRoots: [],
+      defaultReview: ["codex", "antigravity"], writableRoots: [], worktreeRepos: [],
       agents: [
-        { id: "codex", effort: "medium", connection: { authentication: "verified" } },
-        { id: "antigravity", effort: "high", connection: { authentication: "unverified" } },
+        { id: "codex", effort: "medium", maxConcurrency: 2, permissions: ["read-only", "workspace-write"], connection: { authentication: "verified" } },
+        { id: "antigravity", effort: "high", maxConcurrency: 2, permissions: ["read-only"], connection: { authentication: "unverified" } },
         { id: "antigravity-opus", model: "claude-opus-5-5-high", effort: "high", connection: { ok: true } },
       ],
     });
@@ -181,7 +183,7 @@ describe("delegation", () => {
   it("does not start a queued write after the MCP caller times out", async () => {
     const lockDir = path.join(tmp, "cancel-locks");
     const target = await fs.mkdtemp(path.join(root, "cancel-workspace-"));
-    const client = await connect(env({ AGENT_GATEWAY_LOCK_DIR: lockDir, AGENT_GATEWAY_WRITABLE_ROOTS: target }));
+    const client = await connect(env({ AGENT_GATEWAY_LOCK_DIR: lockDir, AGENT_GATEWAY_WRITABLE_ROOTS: target, AGENT_GATEWAY_MAX_CONCURRENCY: "1" }));
     let release!: () => void;
     let entered!: () => void;
     const hold = new Promise<void>((resolve) => { release = resolve; });
@@ -234,5 +236,150 @@ describe("delegation", () => {
     expect((await enabled.callTool({ name: "delegate", arguments: args })).structuredContent)
       .toMatchObject({ permission: "workspace-write", status: "ok" });
     expect(await fs.readFile(path.join(workspace, "changed.txt"), "utf8")).toBe("delegated\n");
+  });
+});
+
+function git(cwd: string, ...args: string[]): string {
+  return execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8" });
+}
+
+/** A repository under the allowed root with one commit on main, and a linked worktree next to it. */
+async function repository(name: string) {
+  const repo = path.join(root, name);
+  const worktree = path.join(root, `${name}-worktree`);
+  await fs.mkdir(repo);
+  git(repo, "init", "-q", "-b", "main");
+  await fs.writeFile(path.join(repo, "app.ts"), "export const a = 1;\n");
+  await fs.writeFile(path.join(repo, ".gitignore"), "node_modules/\n");
+  git(repo, "add", ".");
+  git(repo, "commit", "-q", "-m", "first");
+  git(repo, "worktree", "add", "-q", "-b", `${name}-work`, worktree);
+  return { repo, worktree };
+}
+
+describe("diffRef", () => {
+  it("takes the diff from git, leaves out secret files and masks secrets", async () => {
+    const { repo } = await repository("diff-repo");
+    await fs.writeFile(path.join(repo, "app.ts"), `export const a = 2;\nconst k = "${secret}";\n`);
+    await fs.writeFile(path.join(repo, "prod.env"), "TOKEN=1\n");
+    git(repo, "add", "-f", "prod.env");
+    const client = await connect();
+    const response = await client.callTool({ name: "review", arguments: { paths: [], diffRef: { repo, base: "main" } } });
+    expect(response.isError).toBeFalsy();
+    const out = response.structuredContent as CrossReviewOutput;
+    // The stand-ins fail the run if the env secret reaches the prompt.
+    expect(out.results.map((item) => item.status)).toEqual(["ok", "ok"]);
+    expect(out.diffRef).toMatchObject({ repo, head: null, files: 1 });
+    expect(out.skipped).toEqual([{ path: path.join(repo, "prod.env"), reason: expect.stringContaining("left out of the diff") }]);
+
+    git(repo, "commit", "-q", "-am", "second");
+    const between = await client.callTool({ name: "cross_check", arguments: { claim: "The change is safe.", diffRef: { repo, base: "HEAD~1", head: "HEAD" } } });
+    expect((between.structuredContent as CrossReviewOutput).diffRef).toMatchObject({ files: 1, head: expect.stringMatching(/^[0-9a-f]{40}$/) });
+  });
+
+  it("refuses option-like names, unknown commits, an empty diff, a repository outside the roots, and diff with diffRef", async () => {
+    const { repo } = await repository("diff-refuse");
+    const client = await connect();
+    for (const diffRef of [
+      { repo, base: "--output=/tmp/owned" }, { repo, base: "main", head: "-p" }, { repo, base: "no-such-branch" },
+      { repo, base: "main" }, { repo: tmp, base: "main" }, { repo: path.join(repo, "app.ts"), base: "main" },
+    ]) {
+      const response = await client.callTool({ name: "review", arguments: { paths: [], diffRef } });
+      expect(response.isError, JSON.stringify(diffRef)).toBe(true);
+    }
+    const both = await client.callTool({ name: "review", arguments: { paths: [], diff: "--- a\n+++ b\n", diffRef: { repo, base: "main" } } });
+    expect(both.isError).toBe(true);
+  });
+});
+
+describe("worktree delegation", () => {
+  it("writes in a linked worktree of an allowed repository and reports the changed files", async () => {
+    const { repo, worktree } = await repository("wt-ok");
+    const client = await connect(env({ AGENT_GATEWAY_WORKTREE_REPOS: root }));
+    const response = await client.callTool({ name: "delegate", arguments: { task: "Write a test artifact.", permission: "workspace-write", workspace: worktree } });
+    expect(response.structuredContent).toMatchObject({
+      agent: "codex", permission: "workspace-write", status: "ok", workspace: worktree, changes: { files: ["?? changed.txt"], truncated: false },
+    });
+    await expect(fs.access(path.join(repo, "changed.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+    const status = await client.callTool({ name: "status", arguments: {} });
+    expect(status.structuredContent).toMatchObject({ worktreeRepos: [root] });
+  });
+
+  it("refuses a main checkout, a plain directory, a subdirectory, a foreign repository and a disabled server", async () => {
+    const { repo, worktree } = await repository("wt-refuse");
+    await fs.mkdir(path.join(worktree, "sub"));
+    const elsewhere = path.join(root, "elsewhere");
+    await fs.mkdir(elsewhere);
+    const args = { task: "Write a test artifact.", permission: "workspace-write" };
+    const enabled = await connect(env({ AGENT_GATEWAY_WORKTREE_REPOS: root }));
+    for (const workspace of [repo, elsewhere, path.join(worktree, "sub")]) {
+      const response = await enabled.callTool({ name: "delegate", arguments: { ...args, workspace } });
+      expect(response.isError, workspace).toBe(true);
+    }
+    for (const options of [env(), env({ AGENT_GATEWAY_WORKTREE_REPOS: elsewhere })]) {
+      const response = await (await connect(options)).callTool({ name: "delegate", arguments: { ...args, workspace: worktree } });
+      expect(response.isError).toBe(true);
+    }
+    await expect(fs.access(path.join(worktree, "changed.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("lets Antigravity edit a worktree only when enabled, in accept-edits mode", async () => {
+    const { worktree } = await repository("wt-agy");
+    const args = { task: "Write a test artifact.", permission: "workspace-write", workspace: worktree };
+    const off = await connect(env({ AGENT_GATEWAY_WORKTREE_REPOS: root }));
+    expect((await off.callTool({ name: "delegate", arguments: { ...args, agent: "antigravity" } })).isError).toBe(true);
+
+    const on = await connect(env({ AGENT_GATEWAY_WORKTREE_REPOS: root, AGY_WORKSPACE_WRITE: "1" }));
+    for (const agent of ["antigravity", "antigravity-opus"]) {
+      const response = await on.callTool({ name: "delegate", arguments: { ...args, agent } });
+      expect(response.structuredContent, agent).toMatchObject({ agent, status: "ok", changes: { files: ["?? changed-by-agy.txt"] } });
+    }
+    // Read-only tasks of the same agents still run in plan mode in an empty directory (the stand-in checks).
+    expect((await on.callTool({ name: "delegate", arguments: { task: "Summarize the file.", paths: [file], agent: "antigravity" } })).structuredContent)
+      .toMatchObject({ status: "ok" });
+  });
+
+  it("keeps one writer per worktree even when the agent has a free slot", async () => {
+    const { worktree } = await repository("wt-busy");
+    const lockDir = path.join(tmp, "worktree-locks");
+    const client = await connect(env({ AGENT_GATEWAY_WORKTREE_REPOS: root, AGENT_GATEWAY_LOCK_DIR: lockDir }));
+    const checkout = createHash("sha256").update(worktree).digest("hex").slice(0, 16);
+    let release!: () => void;
+    let entered!: () => void;
+    const hold = new Promise<void>((resolve) => { release = resolve; });
+    const locked = new Promise<void>((resolve) => { entered = resolve; });
+    const other = new AgentLock(lockDir).run(`workspace-${checkout}`, 1_000, async () => {
+      entered();
+      await hold;
+    }, { required: true });
+    try {
+      await locked;
+      const args = { task: "Write a test artifact.", permission: "workspace-write", workspace: worktree };
+      await expect(client.callTool({ name: "delegate", arguments: args }, undefined, { timeout: 150 })).rejects.toThrow(/timed? ?out|timeout/i);
+      await expect(fs.access(path.join(worktree, "changed.txt"))).rejects.toMatchObject({ code: "ENOENT" });
+    } finally {
+      release();
+      await other;
+    }
+  });
+});
+
+describe("progress", () => {
+  it("reports where each agent is while a call waits, when the client asks for progress", async () => {
+    const lockDir = path.join(tmp, "progress-locks");
+    const client = await connect(env({ AGENT_GATEWAY_LOCK_DIR: lockDir, AGENT_GATEWAY_MAX_CONCURRENCY: "1", AGENT_GATEWAY_PROGRESS_SEC: "1" }));
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => { release = resolve; });
+    const other = new AgentLock(lockDir).run("codex", 1_000, () => hold);
+    const messages: string[] = [];
+    setTimeout(release, 1_300);
+    const response = await client.callTool(
+      { name: "delegate", arguments: { task: "Summarize the file.", paths: [file] } },
+      undefined,
+      { onprogress: (progress) => void messages.push(progress.message ?? "") },
+    );
+    await other;
+    expect(response.structuredContent).toMatchObject({ status: "ok" });
+    expect(messages[0]).toMatch(/^codex queued \(\d+s\)$/);
   });
 });

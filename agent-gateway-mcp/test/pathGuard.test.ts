@@ -126,3 +126,40 @@ describe("collectFiles", () => {
     expect(skipped.some((s) => /file limit/.test(s.reason))).toBe(true);
   });
 });
+
+describe(".claude directories", () => {
+  it("reads project skills and worktrees but not settings or the home directory's .claude", () => {
+    for (const allowed of [
+      "/work/app/.claude/skills/verify-app/SKILL.md",
+      "/work/app/.claude/worktrees/arena-1/src/a.ts",
+      "/work/app/.claude/worktrees/arena-1/.claude/skills/verify-app/SKILL.md",
+      "/work/app/.claude/rules/style.md",
+    ]) expect(secretReason(allowed), allowed).toBeNull();
+    for (const refused of [
+      "/work/app/.claude",
+      "/work/app/.claude/settings.json",
+      "/work/app/.claude/settings.local.json",
+      "/work/app/.claude/worktrees/arena-1/.claude/settings.local.json",
+      "/work/app/.claude/worktrees/arena-1/.env",
+      path.join(os.homedir(), ".claude", "skills", "x", "SKILL.md"),
+      path.join(os.homedir(), ".claude", "rules", "pstack-models.md"),
+    ]) expect(secretReason(refused), refused).not.toBeNull();
+  });
+
+  it("does not walk into .claude from a repository root, and reads a skill asked for by name", async () => {
+    const skill = path.join(root, ".claude", "skills", "verify-x", "SKILL.md");
+    const copy = path.join(root, ".claude", "worktrees", "w1", "src", "a.ts");
+    await fs.mkdir(path.dirname(skill), { recursive: true });
+    await fs.mkdir(path.dirname(copy), { recursive: true });
+    await fs.writeFile(skill, "skill\n");
+    await fs.writeFile(copy, "copy\n");
+    try {
+      const walked = await collectFiles([root], [root], limits);
+      expect(walked.files.some((f) => f.path.includes(`${path.sep}.claude${path.sep}`))).toBe(false);
+      const named = await collectFiles([path.dirname(skill), path.join(root, ".claude", "worktrees", "w1")], [root], limits);
+      expect(named.files.map((f) => f.path).sort()).toEqual([skill, copy].sort());
+    } finally {
+      await fs.rm(path.join(root, ".claude"), { recursive: true, force: true });
+    }
+  });
+});

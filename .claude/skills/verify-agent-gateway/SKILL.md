@@ -20,7 +20,8 @@ node $D setup                                       # prints the run's paths as 
 
 `setup` creates a run directory under the system temp directory and prints it as `run`. Pass that path to every later command as `--run <run>`. Shell variables do not survive between tool calls, so paste the path. The run holds:
 
-- `scratch/repo/`, the only allowed root. It has `main.ts` (a three-line file with a bug on line 3 and a fixture secret on line 4), `.env` (must always be refused) and `checkout/` (the workspace for write delegation).
+- `scratch/repo/`, the first allowed root. It has `main.ts` (a three-line file with a bug on line 3 and a fixture secret on line 4), `.env` (must always be refused) and `checkout/` (the workspace for write delegation).
+- `scratch/git/`, the second allowed root. `app/` is a git repository with one commit on `main` and an uncommitted change to `app.ts` and to `prod.env` (must always be left out of a diff). `app-worktree/` is a linked worktree of it on the branch `delegated`, the workspace for worktree delegation. `setup` needs `git` on `PATH`.
 - `scratch/locks/`, this run's `AGENT_GATEWAY_LOCK_DIR`.
 - `evidence/`, where proof files go.
 
@@ -34,7 +35,7 @@ Two runs can go side by side: each has its own allowed root and lock directory. 
 node $D doctor --run <run>
 ```
 
-Exit 0 and `"ok": true` mean the instance is worth driving. It changes nothing except to add `evidence/NN-doctor.json`. It checks the Node version, that `dist` is at least as new as every file in `src`, that the server reports the version in `package.json`, that the four tools are registered, that the allowed root is this run's `scratch/repo`, and what `status` says about each agent. Run it first, and again whenever a result looks wrong. A stale `dist` is the usual cause of a change that seems to have no effect.
+Exit 0 and `"ok": true` mean the instance is worth driving. It changes nothing except to add `evidence/NN-doctor.json`. It checks the Node version, that `dist` is at least as new as every file in `src`, that the server reports the version in `package.json`, that the four tools are registered, that the allowed roots are this run's `scratch/repo` and `scratch/git`, and what `status` says about each agent. Run it first, and again whenever a result looks wrong. A stale `dist` is the usual cause of a change that seems to have no effect.
 
 ## Drive
 
@@ -43,7 +44,7 @@ node $D call --run <run> <tool> '<json arguments>' [--label NAME] [server flags]
 node $D tools --run <run>
 ```
 
-In the JSON, `{repo}`, `{file}`, `{workspace}` and `{run}` expand to this run's paths (`{file}` is `main.ts`, `{workspace}` is `checkout/`). The command prints the evidence record and exits 0 when the server answered, including when the answer is a tool error (`"isError": true`). It exits 1 only when the MCP call itself failed, such as a client timeout (`--timeout MS`, default 120000).
+In the JSON, `{repo}`, `{file}`, `{workspace}`, `{gitrepo}`, `{worktree}` and `{run}` expand to this run's paths (`{file}` is `main.ts`, `{workspace}` is `checkout/`, `{gitrepo}` is `git/app/`, `{worktree}` is `git/app-worktree/`). The command prints the evidence record and exits 0 when the server answered, including when the answer is a tool error (`"isError": true`). It exits 1 only when the MCP call itself failed, such as a client timeout (`--timeout MS`, default 120000).
 
 Server flags choose what the server is started with:
 
@@ -51,7 +52,8 @@ Server flags choose what the server is started with:
 | --- | --- |
 | `--codex ok\|slow\|nologin` | Which Codex stand-in runs. `slow` never answers, `nologin` fails `login status`. Default `ok`. |
 | `--agy ok\|nologin\|denied\|text` | Which Antigravity stand-in runs. `text` needs `--env AGY_JSON_SCHEMA=0`. Default `ok`. |
-| `--writable` | Sets `AGENT_GATEWAY_WRITABLE_ROOTS` to `{workspace}`. Without it every write delegation is refused. |
+| `--writable` | Sets `AGENT_GATEWAY_WRITABLE_ROOTS` to `{workspace}`. |
+| `--worktrees` | Sets `AGENT_GATEWAY_WORKTREE_REPOS` to `scratch/git/`, so `{worktree}` becomes writable. Without this flag and `--writable`, every write delegation is refused. |
 | `--env KEY=VALUE` | Any other server setting from the README table. Repeatable. |
 | `--codex real`, `--agy real` | Start the installed CLI. See below. |
 
@@ -63,13 +65,13 @@ The recipes are in [features/](features/README.md), one file per tool.
 
 ## Evidence
 
-Each `call`, `tools` and `doctor` writes `evidence/NN-<label>.json` in the run directory, numbered in the order they ran. A `call` record holds the server command and environment, the request, `isError`, the result, the server's stderr log, the time taken, and `sideEffects`: the file listing of `checkout/` before and after, and of the lock directory after.
+Each `call`, `tools` and `doctor` writes `evidence/NN-<label>.json` in the run directory, numbered in the order they ran. A `call` record holds the server command and environment, the request, `isError`, the result, the server's stderr log, the time taken, `progress` (the progress messages the server sent during the call), and `sideEffects`: the file listings of `checkout/` and of the worktree before and after, and of the lock directory after.
 
 A proof needs all of these:
 
 - The call went through the built server with `drive.mjs call`. Calling `runCrossReview` or `runDelegate` from a script, or a vitest test, is not this proof.
 - The record shows the request and the result, not only the result.
-- For write delegation, `sideEffects.workspaceAfter` shows the file, and for a refusal it shows that nothing changed.
+- For write delegation, `sideEffects.workspaceAfter` (or `worktreeAfter` for a worktree) shows the file, and for a refusal it shows that nothing changed.
 - For anything about secrets, `fixtureSecretInResult` is `false` and the stand-ins returned `ok`.
 - `sideEffects.lockDirAfter` is empty after every call. A leftover `codex.lock` means the server did not release its lock.
 - The report says which CLIs were stand-ins and which were real.

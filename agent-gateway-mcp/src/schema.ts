@@ -93,6 +93,8 @@ export const CrossReviewOutputShape = {
   comparison: ComparisonSchema.nullable(),
   files: z.array(z.string()),
   skipped: z.array(z.object({ path: z.string(), reason: z.string() })),
+  /** Present when the diff came from diffRef: the checkout and the commits it was taken between. */
+  diffRef: z.object({ repo: z.string(), base: z.string(), head: z.string().nullable(), files: z.number() }).optional(),
 };
 export const CrossReviewOutputSchema = z.object(CrossReviewOutputShape);
 export type CrossReviewOutput = z.infer<typeof CrossReviewOutputSchema>;

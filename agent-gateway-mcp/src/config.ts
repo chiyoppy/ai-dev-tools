@@ -6,6 +6,9 @@ export interface Config {
   allowedRoots: string[];
   writableRoots: string[];
   deniedPaths: string[];
+  /** Linked worktrees of repositories under these directories may be written to. */
+  worktreeRepos: string[];
+  gitBin: string;
   codexBin: string;
   codexModel: string;
   codexEffort: string;
@@ -14,16 +17,26 @@ export interface Config {
   agyEffort?: string;
   agyOpusModel?: string;
   agyOpusEffort?: string;
+  /** Antigravity profiles may edit files in a linked worktree (accept-edits mode). */
+  agyWorkspaceWrite: boolean;
   agySandbox: boolean;
   agyJsonSchema: boolean;
   legacyTools: boolean;
+  /** Tasks one agent profile runs at once; the rest queue. */
+  maxConcurrency: { codex: number; agy: number };
   /** Directory for the per-agent cross-process locks. */
   lockDir: string;
   defaultTimeoutMs: number;
   maxFiles: number;
   maxFileBytes: number;
   maxTotalBytes: number;
+  maxDiffBytes: number;
+  /** Seconds between progress notifications while a call waits or runs. */
+  progressIntervalMs: number;
 }
+
+/** Off until the write-mode restrictions have been confirmed against the installed agy. */
+const AGY_WORKSPACE_WRITE_DEFAULT = false;
 
 function expandHome(value: string): string {
   if (value === "~") return os.homedir();
@@ -75,11 +88,15 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const agyOpusModel = agyOpusModelRaw.toLowerCase() === "default" ? undefined : agyOpusModelRaw;
   const agyOpusEffortRaw = effort(env.AGY_OPUS_EFFORT, "AGY_OPUS_EFFORT", "high");
   const agyOpusEffort = agyOpusEffortRaw === "default" ? undefined : agyOpusEffortRaw;
+  const concurrency = (name: string, fallback: number) => Math.min(8, positiveInt(env[name], name, fallback));
+  const maxConcurrency = concurrency("AGENT_GATEWAY_MAX_CONCURRENCY", 2);
   checkModelEffort(agyOpusModel, agyOpusEffort, "AGY_OPUS_MODEL", "AGY_OPUS_EFFORT");
   return {
     allowedRoots: roots(gateway("ALLOWED_ROOTS")),
     writableRoots: roots(env.AGENT_GATEWAY_WRITABLE_ROOTS),
     deniedPaths: roots(env.AGENT_GATEWAY_DENIED_PATHS),
+    worktreeRepos: roots(env.AGENT_GATEWAY_WORKTREE_REPOS),
+    gitBin: env.GIT_BIN?.trim() ? expandHome(env.GIT_BIN.trim()) : "git",
     codexBin: env.CODEX_BIN?.trim() ? expandHome(env.CODEX_BIN.trim()) : "codex",
     codexModel: env.CODEX_MODEL?.trim() || "gpt-6.2-sol",
     codexEffort,
@@ -88,9 +105,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     agyEffort: agyEffort === "default" ? undefined : agyEffort,
     agyOpusModel,
     agyOpusEffort,
+    agyWorkspaceWrite: enabled(env.AGY_WORKSPACE_WRITE, AGY_WORKSPACE_WRITE_DEFAULT),
     agySandbox: enabled(env.AGY_SANDBOX, false),
     agyJsonSchema: enabled(env.AGY_JSON_SCHEMA, true),
     legacyTools: enabled(env.AGENT_GATEWAY_LEGACY_TOOLS, true),
+    maxConcurrency: {
+      codex: concurrency("CODEX_MAX_CONCURRENCY", maxConcurrency),
+      agy: concurrency("AGY_MAX_CONCURRENCY", maxConcurrency),
+    },
     lockDir: env.AGENT_GATEWAY_LOCK_DIR?.trim()
       ? path.resolve(expandHome(env.AGENT_GATEWAY_LOCK_DIR.trim()))
       : path.join(env.HOME?.trim() || os.homedir(), ".cache", "agent-gateway-mcp"),
@@ -98,5 +120,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     maxFiles: positiveInt(gateway("MAX_FILES"), "AGENT_GATEWAY_MAX_FILES", 50),
     maxFileBytes: positiveInt(gateway("MAX_FILE_BYTES"), "AGENT_GATEWAY_MAX_FILE_BYTES", 200_000),
     maxTotalBytes: positiveInt(gateway("MAX_TOTAL_BYTES"), "AGENT_GATEWAY_MAX_TOTAL_BYTES", 1_000_000),
+    maxDiffBytes: 500_000,
+    progressIntervalMs: positiveInt(env.AGENT_GATEWAY_PROGRESS_SEC, "AGENT_GATEWAY_PROGRESS_SEC", 20) * 1000,
   };
 }

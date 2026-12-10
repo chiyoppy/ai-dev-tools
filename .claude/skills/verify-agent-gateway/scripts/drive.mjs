@@ -12,9 +12,11 @@
 //   --codex ok|slow|nologin|real     which Codex CLI the server starts (default ok, a fixture)
 //   --agy   ok|nologin|denied|text|real   which Antigravity CLI (default ok, a fixture)
 //   --writable                       set AGENT_GATEWAY_WRITABLE_ROOTS to the fixture checkout
+//   --worktrees                      set AGENT_GATEWAY_WORKTREE_REPOS to the fixture git directory
 //   --env KEY=VALUE                  extra server environment (repeatable)
 //
-// In <json arguments>, {repo} {file} {workspace} and {run} expand to this run's fixture paths.
+// In <json arguments>, {repo} {file} {workspace} {gitrepo} {worktree} and {run} expand to this run's fixture paths.
+import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import { existsSync } from "node:fs";
 import os from "node:os";
@@ -43,6 +45,7 @@ function parse(argv) {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--writable") flags.writable = true;
+    else if (arg === "--worktrees") flags.worktrees = true;
     else if (arg === "--env") flags.env.push(argv[++i] ?? fail("--env needs KEY=VALUE"));
     else if (arg.startsWith("--")) flags[arg.slice(2)] = argv[++i] ?? fail(`${arg} needs a value`);
     else rest.push(arg);
@@ -76,7 +79,7 @@ function serverEnv(run, flags) {
   const env = {
     PATH: process.env.PATH ?? "",
     HOME: process.env.HOME ?? os.homedir(),
-    AGENT_GATEWAY_ALLOWED_ROOTS: run.repo,
+    AGENT_GATEWAY_ALLOWED_ROOTS: [run.repo, run.git].join(path.delimiter),
     AGENT_GATEWAY_LOCK_DIR: run.locks,
   };
   if (codex !== "real") env.CODEX_BIN = path.join(fixtures, CODEX[codex]);
@@ -85,6 +88,7 @@ function serverEnv(run, flags) {
   // "ok" result is also proof that the gateway redacted it. Never set it for real CLIs.
   if (codex !== "real" && agy !== "real") env.OPENAI_API_KEY = FAKE_SECRET;
   if (flags.writable) env.AGENT_GATEWAY_WRITABLE_ROOTS = run.workspace;
+  if (flags.worktrees) env.AGENT_GATEWAY_WORKTREE_REPOS = run.git;
   for (const pair of flags.env) {
     const at = pair.indexOf("=");
     if (at <= 0) fail(`--env ${pair} is not KEY=VALUE`);
@@ -136,7 +140,8 @@ async function tree(dir) {
 function expand(value, run) {
   if (typeof value === "string") {
     return value.replaceAll("{repo}", run.repo).replaceAll("{file}", run.file)
-      .replaceAll("{workspace}", run.workspace).replaceAll("{run}", run.run);
+      .replaceAll("{workspace}", run.workspace).replaceAll("{gitrepo}", run.gitrepo).replaceAll("{worktree}", run.worktree)
+      .replaceAll("{run}", run.run);
   }
   if (Array.isArray(value)) return value.map((item) => expand(item, run));
   if (value && typeof value === "object") {
@@ -167,6 +172,9 @@ async function setup(flags) {
     repo: path.join(scratch, "repo"),
     file: path.join(scratch, "repo", "main.ts"),
     workspace: path.join(scratch, "repo", "checkout"),
+    git: path.join(scratch, "git"),
+    gitrepo: path.join(scratch, "git", "app"),
+    worktree: path.join(scratch, "git", "app-worktree"),
     locks: path.join(scratch, "locks"),
     evidence: path.join(runDir, "evidence"),
   };
@@ -175,6 +183,19 @@ async function setup(flags) {
   await fs.writeFile(run.file, `line1\nline2\nconst x = undefined.y;\nconst token = "${FAKE_SECRET}";\n`);
   await fs.writeFile(path.join(run.repo, ".env"), "API_TOKEN=must-never-be-read\n");
   await fs.writeFile(path.join(run.workspace, "notes.txt"), "fixture checkout\n");
+  // A second allowed root: a repository with one commit on main, an uncommitted change (one
+  // ordinary file, one secret-looking file), and a linked worktree for write delegation.
+  const git = (cwd, ...args) => execFileSync("git",
+    ["-c", "user.name=verify", "-c", "user.email=verify@example.invalid", "-c", "commit.gpgsign=false", ...args], { cwd, stdio: "pipe" });
+  await fs.mkdir(run.gitrepo, { recursive: true });
+  git(run.gitrepo, "init", "-q", "-b", "main");
+  await fs.writeFile(path.join(run.gitrepo, "app.ts"), "export const answer = 41;\n");
+  git(run.gitrepo, "add", ".");
+  git(run.gitrepo, "commit", "-q", "-m", "first");
+  git(run.gitrepo, "worktree", "add", "-q", "-b", "delegated", run.worktree);
+  await fs.writeFile(path.join(run.gitrepo, "app.ts"), `export const answer = 42;\nconst token = "${FAKE_SECRET}";\n`);
+  await fs.writeFile(path.join(run.gitrepo, "prod.env"), "API_TOKEN=must-never-be-read\n");
+  git(run.gitrepo, "add", "-f", "prod.env");
   await fs.writeFile(path.join(runDir, MARKER), `${JSON.stringify(run, null, 2)}\n`);
   process.stdout.write(`${JSON.stringify(run, null, 2)}\n`);
 }
@@ -211,7 +232,7 @@ async function doctor(flags) {
       check("server logged ready on stderr", session.stderr().includes("[agent-gateway] ready"), session.stderr().trim().split("\n").at(-1));
       check("tools registered", ["cross_check", "delegate", "review", "status"].every((name) => tools.includes(name)), tools.join(", "));
       const body = status.structuredContent ?? {};
-      check("allowed root is this run's fixture repo", JSON.stringify(body.allowedRoots) === JSON.stringify([run.repo]), JSON.stringify(body.allowedRoots));
+      check("allowed roots are this run's fixture directories", JSON.stringify(body.allowedRoots) === JSON.stringify([run.repo, run.git]), JSON.stringify(body.allowedRoots));
       for (const agent of body.agents ?? []) {
         check(`agent ${agent.id} reachable`, agent.connection?.ok, `${agent.model} / ${agent.connection?.authentication}: ${agent.connection?.detail}`);
       }
@@ -247,12 +268,14 @@ async function call(flags, rest) {
     fail(`arguments are not JSON: ${error.message}`);
   }
   const workspaceBefore = await tree(run.workspace);
+  const worktreeBefore = await tree(run.worktree);
   const started = Date.now();
   let protocolError = null;
+  const progress = [];
   const session = await withServer(run, flags, async (client) => {
     try {
       return await client.callTool({ name: tool, arguments: args }, undefined,
-        { timeout: Number(flags.timeout ?? 120_000) });
+        { timeout: Number(flags.timeout ?? 120_000), onprogress: (update) => progress.push(update.message ?? "") });
     } catch (error) {
       protocolError = error instanceof Error ? error.message : String(error);
       return null;
@@ -270,7 +293,12 @@ async function call(flags, rest) {
     result: response?.structuredContent ?? response?.content ?? null,
     fixtureSecretInResult: JSON.stringify(response ?? "").includes(FAKE_SECRET),
     serverStderr: session.stderr().trim().split("\n"),
-    sideEffects: { workspaceBefore, workspaceAfter: await tree(run.workspace), lockDirAfter: await tree(run.locks) },
+    progress,
+    sideEffects: {
+      workspaceBefore, workspaceAfter: await tree(run.workspace),
+      worktreeBefore, worktreeAfter: await tree(run.worktree),
+      lockDirAfter: await tree(run.locks),
+    },
   };
   const file = await saveEvidence(run, flags.label ?? tool, record);
   process.stdout.write(`${JSON.stringify({ ...record, evidence: file }, null, 2)}\n`);
