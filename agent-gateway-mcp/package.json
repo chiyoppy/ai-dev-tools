@@ -21,6 +21,7 @@
     "test": "vitest run",
     "start": "node dist/index.js",
     "migrate:mcp": "node scripts/migrate-mcp.mjs",
+    "install:global": "node scripts/install-global.mjs",
     "inspect": "npx @modelcontextprotocol/inspector node dist/index.js"
   },
   "dependencies": {
