@@ -18,15 +18,17 @@ function tracker() {
   let running = 0;
   let peak = 0;
   const order: number[] = [];
+  const started: number[] = [];
   const task = (n: number, ms = 30) => async () => {
     running++;
+    started.push(n);
     peak = Math.max(peak, running);
     await sleep(ms);
     order.push(n);
     running--;
     return n;
   };
-  return { task, order, peak: () => peak };
+  return { task, order, started, peak: () => peak };
 }
 
 describe("AgentLock", () => {
@@ -114,7 +116,9 @@ describe("AgentLock", () => {
     const t = tracker();
     await Promise.all([1, 2, 3, 4, 5].map((n) => lock.run("codex", 5_000, t.task(n, 40), { slots: 2 })));
     expect(t.peak()).toBe(2);
-    expect(t.order).toEqual([1, 2, 3, 4, 5]);
+    // The first two are admitted together and take their slots in either order; the rest follow in arrival order.
+    expect(t.started.slice(0, 2).sort()).toEqual([1, 2]);
+    expect(t.started.slice(2)).toEqual([3, 4, 5]);
 
     const across = tracker();
     await Promise.all([1, 2, 3].map((n) => new AgentLock(dir).run("codex", 5_000, across.task(n, 80), { slots: 2 })));

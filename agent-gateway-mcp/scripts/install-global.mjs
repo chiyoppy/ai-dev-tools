@@ -115,12 +115,14 @@ export async function installGlobal({ home = os.homedir(), repo, node = process.
 
 async function main() {
   const argv = process.argv.slice(2);
-  const usage = "Usage: node scripts/install-global.mjs [--dry-run] [--no-hook] [--home DIR]";
+  const usage = "Usage: node scripts/install-global.mjs [--dry-run] [--no-hook] [--home DIR] [--node PATH]";
   const options = { repo: path.resolve(import.meta.dirname, "../.."), dryRun: false, hook: true };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--dry-run") options.dryRun = true;
     else if (argv[i] === "--no-hook") options.hook = false;
     else if (argv[i] === "--home" && argv[i + 1]) options.home = path.resolve(argv[++i]);
+    // The path as the caller found it (e.g. /opt/homebrew/bin/node), which survives an upgrade; process.execPath is versioned.
+    else if (argv[i] === "--node" && argv[i + 1]) options.node = path.resolve(argv[++i]);
     else assert.fail(usage);
   }
   for (const { file, action, backup } of await installGlobal(options)) {

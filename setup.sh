@@ -16,8 +16,8 @@
 #                        already registered, or ~/Projects
 #   --no-hook            do not install (and remove, if installed) the hook that refuses
 #                        direct `codex exec` / `agy -p` from Claude Code
-#   --agy-write on|off   let Antigravity agents edit files in a worktree. Allowed unless turned off
-#                        (off on a new install). See agent-gateway-mcp/README.md before turning it on.
+#   --agy-write on|off   let Antigravity agents edit files in a worktree. Allowed unless turned off;
+#                        `off` makes them read-only. See agent-gateway-mcp/README.md.
 #   --skip-build         use the existing agent-gateway-mcp/dist as it is
 #
 # CLAUDE_BIN, CODEX_BIN and AGY_BIN override where the CLIs are looked for.
@@ -106,7 +106,7 @@ fi
 
 # ---------------------------------------------------------------- 3. register in Claude Code
 say "3/6 Registering $name in Claude Code (user scope: every project)"
-plan_args=(plan)
+plan_args=(plan --node "$node")
 [ -n "$projects_root" ] && plan_args+=(--projects-root "$projects_root")
 [ -n "$agy_write" ] && plan_args+=(--agy-write "$agy_write")
 # Tell the server where the CLIs are only when the registration does not already say so:
@@ -142,10 +142,10 @@ fi
 
 # ---------------------------------------------------------------- 4. rule and hook
 say "4/6 Installing the routing rule$([ "$hook" -eq 1 ] && echo ' and the hook') into ~/.claude"
-global_args=()
+global_args=(--node "$node")
 [ "$dry_run" -eq 1 ] && global_args+=(--dry-run)
 [ "$hook" -eq 0 ] && global_args+=(--no-hook)
-"$node" "$gateway/scripts/install-global.mjs" ${global_args[@]+"${global_args[@]}"} | sed 's/^/   /'
+"$node" "$gateway/scripts/install-global.mjs" "${global_args[@]}" | sed 's/^/   /'
 
 # ---------------------------------------------------------------- 5. pstack
 say "5/6 Checking pstack"
