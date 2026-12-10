@@ -10,8 +10,8 @@ In Claude Code, pstack runs a non-Claude model slug on the session model, and `s
 
 | pstack role | What to do in place of the `inherit-parent` or non-Claude seat |
 | --- | --- |
-| `interrogate reviewers` | One `delegate` to `codex` with `permission: "workspace-write"` in its own worktree, given the scope, the intent and the adversary brief from the skill. Optionally a second one to `antigravity`. Antigravity cannot run commands, so it writes the repro and you run it. If write delegation is not available (see below), call `review` with `diffRef` and the intent in `instructions`, and treat every finding as unproven: keep one only after you reproduce it with a run. |
-| `arena runners` | One `delegate` with `permission: "workspace-write"` per outside seat (`codex`, then `antigravity`), each in its own worktree, with the same task every candidate gets. Antigravity cannot run commands, so you run its checks. |
+| `interrogate reviewers` | One `delegate` to `codex` with `permission: "workspace-write"` in its own worktree, given the scope, the intent and the adversary brief from the skill. Optionally a second one to `antigravity`. If write delegation is not available (see below), call `review` with `diffRef` and the intent in `instructions`, and treat every finding as unproven: keep one only after you reproduce it with a run. |
+| `arena runners` | One `delegate` with `permission: "workspace-write"` per outside seat (`codex`, then `antigravity`), each in its own worktree, with the same task every candidate gets. |
 | `arena cross-judge pool` | The judge must come from another vendor, so use a read-only `delegate` to `codex` or `antigravity` with the candidate paths in `paths` and the rubric in `task`. Do not skip the judge because no other-vendor subagent exists. |
 | A second opinion (poteto-mode: "the same prompt on another vendor's model") | `cross_check` with your analysis as `claim` and the evidence in `paths` or `diffRef`. |
 | `swarm workers` and every other role | Unchanged. Use `delegate` with `agent: "antigravity-opus"` only when the user asks for agy, Antigravity or Opus through agy. |

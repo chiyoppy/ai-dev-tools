@@ -335,7 +335,12 @@ describe("worktree delegation", () => {
     for (const agent of ["antigravity", "antigravity-opus"]) {
       const response = await on.callTool({ name: "delegate", arguments: { ...args, agent } });
       expect(response.structuredContent, agent).toMatchObject({ agent, status: "ok", changes: { files: ["?? changed-by-agy.txt"] } });
+      // Like Codex, it may run commands, inside agy's terminal sandbox (the stand-in checks the flags).
+      expect((response.structuredContent as { response: string }).response).toContain("(commands in sandbox; told: commands)");
     }
+    const editsOnly = await connect(env({ AGENT_GATEWAY_WORKTREE_REPOS: root, AGY_RUN_COMMANDS: "0" }));
+    expect(((await editsOnly.callTool({ name: "delegate", arguments: { ...args, agent: "antigravity" } })).structuredContent as { response: string }).response)
+      .toContain("(edits only; told: no commands)");
     // Read-only tasks of the same agents still run in plan mode in an empty directory (the stand-in checks).
     expect((await on.callTool({ name: "delegate", arguments: { task: "Summarize the file.", paths: [file], agent: "antigravity" } })).structuredContent)
       .toMatchObject({ status: "ok" });
