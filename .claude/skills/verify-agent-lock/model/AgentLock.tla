@@ -1,9 +1,11 @@
 ----------------------------- MODULE AgentLock -----------------------------
 (* The cross-process agent lock of agent-gateway-mcp/src/agentLock.ts.      *)
 (* Each process in Procs is one gateway server running lock.run() for the   *)
-(* same agent id with required: true, again and again. They share one lock  *)
-(* directory. Every action is one file system call or one process event in  *)
-(* the code; the comment on each action names it.                           *)
+(* same lock path with required: true, again and again: the lock of one     *)
+(* checkout (workspace-<hash>.lock) or one slot of an agent (<id>.lock,     *)
+(* <id>.1.lock, ...). Lock paths share no state, so one path is modeled.    *)
+(* Every action is one file system call or one process event in the code;   *)
+(* the comment on each action names it.                                     *)
 EXTENDS Naturals, FiniteSets
 
 CONSTANTS
@@ -166,10 +168,10 @@ TypeOK ==
   /\ child \in [Procs -> BOOLEAN]
   /\ crashes \in 0..MaxCrashes
 
-\* Gate. No two living gateway processes hold the lock for one agent at the same time.
+\* Gate. No two living gateway processes hold this lock at the same time.
 OneLockHolder == Cardinality({p \in Procs : pc[p] \in HolderSteps}) <= 1
 
-\* The promise to the user. No two CLIs run a task for one agent at the same time.
+\* The promise to the user. No two CLIs run a task under this lock at the same time.
 OneWriterAtATime == Cardinality({p \in Procs : child[p]}) <= 1
 
 \* A lock that nobody holds can always be taken again without deleting it by hand.
