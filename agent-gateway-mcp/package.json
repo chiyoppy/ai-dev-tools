@@ -1,6 +1,6 @@
 {
   "name": "agent-gateway-mcp",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Local stdio MCP gateway for Codex and Antigravity CLI agents.",
   "type": "module",
   "license": "MIT",
@@ -21,6 +21,7 @@
     "test": "vitest run",
     "start": "node dist/index.js",
     "migrate:mcp": "node scripts/migrate-mcp.mjs",
+    "install:global": "node scripts/install-global.mjs",
     "inspect": "npx @modelcontextprotocol/inspector node dist/index.js"
   },
   "dependencies": {

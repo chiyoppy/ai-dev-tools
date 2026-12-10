@@ -11,7 +11,7 @@ Cross-check gives Codex and Antigravity an analysis the client already made (a d
 
 ## How to get to it (user POV)
 
-- Call the MCP tool `cross_check` with `claim`, and optionally `paths`, `diff`, `question`, `agents`, `timeoutSec`.
+- Call the MCP tool `cross_check` with `claim`, and optionally `paths`, `diff` or `diffRef`, `question`, `agents`, `timeoutSec`.
 
 ## Driving it with drive.mjs
 

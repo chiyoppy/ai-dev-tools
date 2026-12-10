@@ -26,6 +26,8 @@ export interface AgentStatus {
 
 export interface AgentAdapter {
   enforcesSchema: boolean;
+  /** Whether a workspace-write task can run shell commands (tests, builds) in the checkout. */
+  runsCommands: boolean;
   execute(task: AgentTask): Promise<AgentOutcome>;
   status(workDir: string): Promise<AgentStatus>;
 }

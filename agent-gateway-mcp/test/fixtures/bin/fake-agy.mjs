@@ -37,12 +37,19 @@ try {
   problems.push("stdin is not one stream-json message");
 }
 if (!args.includes("-p=")) problems.push("not headless");
-if (get("--mode") !== "plan") problems.push("not plan mode");
+const write = get("--mode") === "accept-edits";
+if (!write && get("--mode") !== "plan") problems.push("not plan mode");
 if (get("--input-format") !== "stream-json" || get("--output-format") !== "stream-json") problems.push("not stream-json");
 if (args.includes("--disable-slash-commands")) problems.push("--disable-slash-commands turns plan mode off");
 if (args.includes("--dangerously-skip-permissions")) problems.push("permissions skipped");
 const deny = JSON.parse(get("--settings") ?? "{}").permissions?.deny ?? [];
-for (const d of ["read_file(*)", "write_file(*)", "command(*)", "mcp(*)"]) if (!deny.includes(d)) problems.push(`missing deny ${d}`);
+const required = write
+  ? ["command(*)", "mcp(*)", "read_url(*)", "execute_url(*)", `read_file(${process.env.HOME}/.ssh)`, `write_file(${process.env.HOME}/.ssh)`]
+  : ["read_file(*)", "write_file(*)", "command(*)", "mcp(*)"];
+for (const d of required) if (!deny.includes(d)) problems.push(`missing deny ${d}`);
+if (write && (deny.includes("write_file(*)") || deny.includes("read_file(*)"))) problems.push("write task cannot read or write files");
+if (write && !fs.existsSync(path.join(process.cwd(), ".git"))) problems.push("write task is not running in a checkout");
+if (!write && fs.readdirSync(process.cwd()).some((name) => !name.endsWith(".schema.json"))) problems.push("read-only task is not in an empty scratch directory");
 const model = get("--model");
 if (!["gemini-4-neon-high", "claude-opus-5-5-high"].includes(model) || get("--effort") !== "high") problems.push("not Neon/high or Opus/high");
 if (process.env.GEMINI_API_KEY) problems.push("Gemini key passed to agy");
@@ -64,6 +71,7 @@ if (mode === "denied") {
 }
 
 if (!isReview) {
+  if (write) fs.writeFileSync(path.join(process.cwd(), "changed-by-agy.txt"), "delegated\n");
   result({ status: "SUCCESS", response: `Delegated analysis by ${model}.` });
   process.exit(0);
 }

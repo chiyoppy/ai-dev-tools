@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -23,8 +24,13 @@ export interface AgentProfile {
   model: string | null;
   effort: string | null;
   permissions: readonly Permission[];
+  /** Tasks this profile runs at once; the rest queue. */
+  maxConcurrency: number;
   adapter: AgentAdapter;
 }
+
+/** Where a task is: waiting for a free slot of its agent (or for its checkout), or running in the CLI. */
+export type TaskState = "queued" | "running";
 
 /** Longest a task may run (timeoutSec is capped at 1800 s). */
 const MAX_TASK_MS = 1_800_000;
@@ -33,26 +39,27 @@ export class AgentRegistry {
   readonly profiles: readonly AgentProfile[];
   readonly defaultReview: readonly ReviewAgentId[] = REVIEW_AGENT_IDS;
   readonly defaultDelegate: AgentId = "codex";
-  /** One task per agent at a time; later tasks wait (in this process and across processes). */
+  /** Up to maxConcurrency tasks per agent at a time; later tasks wait (in this process and across processes). */
   private readonly lock: AgentLock;
   private readonly statusChecks = new Map<AgentId, ReturnType<AgentAdapter["status"]>>();
 
   constructor(config: Config, env: NodeJS.ProcessEnv) {
     this.lock = new AgentLock(config.lockDir);
+    const agyPermissions: readonly Permission[] = config.agyWorkspaceWrite ? ["read-only", "workspace-write"] : ["read-only"];
     this.profiles = [
       {
         id: "codex", reviewer: "codex", provider: "openai", model: config.codexModel, effort: config.codexEffort,
-        permissions: ["read-only", "workspace-write"], adapter: new CodexAdapter(config, env),
+        permissions: ["read-only", "workspace-write"], maxConcurrency: config.maxConcurrency.codex, adapter: new CodexAdapter(config, env),
       },
       {
         id: "antigravity", reviewer: "gemini", provider: "google", model: config.agyModel ?? null, effort: config.agyEffort ?? null,
-        permissions: ["read-only"], adapter: new AgyAdapter(config, env),
+        permissions: agyPermissions, maxConcurrency: config.maxConcurrency.agy, adapter: new AgyAdapter(config, env),
       },
       {
         // Claude Opus through the user's Google plan in agy, so delegated work does not use Claude's own limits.
         id: "antigravity-opus", reviewer: null, provider: "google",
         model: config.agyOpusModel ?? null, effort: config.agyOpusEffort ?? null,
-        permissions: ["read-only"],
+        permissions: agyPermissions, maxConcurrency: config.maxConcurrency.agy,
         adapter: new AgyAdapter(config, env, { model: config.agyOpusModel, effort: config.agyOpusEffort }),
       },
     ];
@@ -72,16 +79,24 @@ export class AgentRegistry {
   }
 
   async execute(profile: AgentProfile, task: Omit<Extract<AgentTask, { permission: "read-only" }>, "workDir"> |
-      Omit<Extract<AgentTask, { permission: "workspace-write" }>, "workDir">) {
+      Omit<Extract<AgentTask, { permission: "workspace-write" }>, "workDir">, onState?: (state: TaskState) => void) {
     if (!profile.permissions.includes(task.permission)) {
       throw new Error(`${profile.id} does not support ${task.permission}`);
     }
-    return this.lock.run(
+    onState?.("queued");
+    const run = () => this.lock.run(
       profile.id,
       MAX_TASK_MS + 10_000,
-      () => this.inScratch((workDir) => profile.adapter.execute({ ...task, workDir })),
-      { required: task.permission === "workspace-write", signal: task.signal },
+      () => {
+        onState?.("running");
+        return this.inScratch((workDir) => profile.adapter.execute({ ...task, workDir }));
+      },
+      { required: task.permission === "workspace-write", signal: task.signal, slots: profile.maxConcurrency },
     );
+    if (task.permission !== "workspace-write") return run();
+    // One writer per checkout at a time, whichever agent it is and however many tasks that agent may run.
+    const checkout = createHash("sha256").update(task.workspace).digest("hex").slice(0, 16);
+    return this.lock.run(`workspace-${checkout}`, MAX_TASK_MS + 10_000, run, { required: true, signal: task.signal });
   }
 
   async status(profile: AgentProfile) {

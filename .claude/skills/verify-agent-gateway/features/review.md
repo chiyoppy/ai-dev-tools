@@ -14,7 +14,7 @@ Review sends the same files to Codex and Antigravity in parallel and returns eac
 
 ## How to get to it (user POV)
 
-- Call the MCP tool `review` with `paths` (absolute files or directories), and optionally `kind`, `instructions`, `diff`, `agents`, `timeoutSec`.
+- Call the MCP tool `review` with `paths` (absolute files or directories), and optionally `kind`, `instructions`, `diff` or `diffRef`, `agents`, `timeoutSec`.
 - Call the legacy alias `cross_review` with the same arguments, or with `reviewers: ["codex", "gemini"]` in place of `agents`.
 
 ## Driving it with drive.mjs
@@ -31,6 +31,8 @@ Preconditions:
 - **Outside the roots.** Run `node $D call --run <run> review '{"paths":["/etc/passwd"]}' --label review-refuse-outside`. `isError` is `true` and the text says `outside the allowed directories`.
 - **One agent fails.** Run `node $D call --run <run> review '{"paths":["{file}"]}' --agy nologin --label review-partial`. `codex` is `ok`, `gemini` is `status: "error"` with an error that tells the user to sign in, and `result.comparison` is `null`.
 - **One agent times out.** Run `node $D call --run <run> review '{"paths":["{file}"],"timeoutSec":10}' --codex slow --label review-timeout`. After about 10 seconds, `codex` is `status: "timeout"` and `gemini` is `ok`.
+- **Diff by reference.** Run `node $D call --run <run> review '{"paths":[],"diffRef":{"repo":"{gitrepo}","base":"main"}}' --label review-diffref`. Both agents are `ok`. `result.diffRef` has `repo` equal to `{gitrepo}`, `head: null` and `files: 1`. `result.skipped` lists `prod.env` with a reason that starts `left out of the diff`. `fixtureSecretInResult` is `false`, and the `ok` from the stand-ins shows the secret in the changed line of `app.ts` did not reach the prompt.
+- **Diff reference refused.** Run `node $D call --run <run> review '{"paths":[],"diffRef":{"repo":"{gitrepo}","base":"--output=/tmp/x"}}' --label review-diffref-option`. `isError` is `true` with `Not a usable branch, tag or commit name`.
 - **Proof.** The evidence files for the labels above, each with an empty `sideEffects.lockDirAfter`.
 
 ## Gotchas

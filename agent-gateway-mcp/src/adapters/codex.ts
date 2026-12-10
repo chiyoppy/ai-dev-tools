@@ -8,6 +8,7 @@ import { CliAdapter, ReviewerError, tail, type AgentAdapter, type AgentOutcome, 
 
 export class CodexAdapter extends CliAdapter implements AgentAdapter {
   readonly enforcesSchema = true;
+  readonly runsCommands = true;
 
   constructor(private readonly config: Config, env: NodeJS.ProcessEnv) {
     super(config.codexBin, env);

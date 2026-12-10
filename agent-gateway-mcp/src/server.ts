@@ -1,5 +1,7 @@
 import fs from "node:fs/promises";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
+import type { ServerNotification, ServerRequest } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { Config } from "./config.js";
 import { runCrossReview, type Deps } from "./orchestrator.js";
@@ -11,7 +13,9 @@ import { AGENT_IDS, AgentRegistry, REVIEW_AGENT_IDS } from "./registry.js";
 import { CrossReviewOutputShape, REVIEWERS } from "./schema.js";
 import { Redactor } from "./secrets.js";
 
-export const VERSION = "0.2.0";
+export const VERSION = "0.3.0";
+
+type ToolExtra = RequestHandlerExtra<ServerRequest, ServerNotification>;
 
 export interface ServerOptions {
   config: Config;
@@ -32,10 +36,12 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
   }
 
   const writableRoots = await resolveRoots(opts.config.writableRoots);
+  const worktreeRepos = await resolveRoots(opts.config.worktreeRepos);
   const registry = new AgentRegistry(opts.config, env);
   const deniedPaths = [...new Set((await Promise.all(opts.config.deniedPaths.map(async (entry) =>
     [entry, await fs.realpath(entry).catch(() => entry)]))).flat())];
-  const deps: Deps = { config: opts.config, roots, registry, deniedPaths, redactor, log };
+  const git = { bin: opts.config.gitBin, env };
+  const deps: Deps = { config: opts.config, roots, registry, deniedPaths, writableRoots, worktreeRepos, git, redactor, log };
 
   const server = new McpServer({ name: "agent-gateway-mcp", version: VERSION });
   const agentsParam = z.array(z.enum(REVIEW_AGENT_IDS)).min(1).max(REVIEW_AGENT_IDS.length).optional()
@@ -68,9 +74,42 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
     .max(200)
     .describe("Absolute paths of files or directories to review. Must be inside the allowed directories; secrets such as .env and ~/.ssh are always refused.");
 
-  const run = async (req: Parameters<typeof runCrossReview>[0], signal: AbortSignal) => {
+  const diffRefParam = z
+    .object({
+      repo: z.string().max(4096).describe("Absolute path of the checkout (a linked worktree works too)."),
+      base: z.string().max(200).describe('Branch, tag or commit to compare against, e.g. "main". The diff starts at its merge base.'),
+      head: z.string().max(200).optional().describe("Branch, tag or commit to end at. Omit for the working tree (tracked files; pass new untracked files in paths)."),
+    })
+    .optional()
+    .describe("Have the gateway take the diff from git itself, in place of pasting it as diff. Prefer this: it costs no output tokens.");
+
+  /**
+   * While a call waits in a queue or runs, tell the client every few seconds where each agent
+   * is. Clients stop waiting for a tool that stays silent too long (Claude Code: 30 minutes for
+   * a stdio server), and a queued task plus a long run can exceed that.
+   */
+  const withProgress = async <T>(extra: ToolExtra, run: (onState: (agent: string, state: string) => void) => Promise<T>): Promise<T> => {
+    const token = extra._meta?.progressToken;
+    const states = new Map<string, string>();
+    const onState = (agent: string, state: string) => void states.set(agent, state);
+    if (token === undefined) return run(onState);
+    const started = Date.now();
+    let progress = 0;
+    const timer = setInterval(() => {
+      const message = `${[...states].map(([agent, state]) => `${agent} ${state}`).join(", ") || "starting"} (${Math.round((Date.now() - started) / 1000)}s)`;
+      extra.sendNotification({ method: "notifications/progress", params: { progressToken: token, progress: ++progress, message } })
+        .catch(() => {});
+    }, opts.config.progressIntervalMs);
     try {
-      return result(await runCrossReview(req, deps, signal));
+      return await run(onState);
+    } finally {
+      clearInterval(timer);
+    }
+  };
+
+  const run = async (req: Parameters<typeof runCrossReview>[0], extra: ToolExtra) => {
+    try {
+      return result(await withProgress(extra, (onState) => runCrossReview(req, deps, extra.signal, onState)));
     } catch (error) {
       return failure(error);
     }
@@ -96,6 +135,7 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
             "Context and focus for the reviewers: what the product is and who uses it, what is out of scope, decisions and accepted risks, and for a follow-up round the earlier findings and what was changed for each.",
           ),
         diff: z.string().max(500_000).optional().describe("Optional unified diff; the review then focuses on these changes."),
+        diffRef: diffRefParam,
         agents: agentsParam,
         reviewers: reviewersParam,
         timeoutSec: timeoutParam,
@@ -103,17 +143,18 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
       outputSchema: CrossReviewOutputShape,
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
-    async (args, { signal }) =>
+    async (args, extra) =>
       run({
         mode: "review",
         kind: args.kind,
         paths: args.paths ?? [],
         instructions: args.instructions,
         diff: args.diff,
+        diffRef: args.diffRef,
         agents: args.agents,
         reviewers: args.reviewers,
         timeoutSec: args.timeoutSec,
-      }, signal),
+      }, extra),
   );
 
   server.registerTool(
@@ -127,6 +168,7 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
         paths: pathsParam.optional(),
         question: z.string().max(10_000).optional().describe("Optional specific question for the reviewers."),
         diff: z.string().max(500_000).optional(),
+        diffRef: diffRefParam,
         agents: agentsParam,
         reviewers: reviewersParam,
         timeoutSec: timeoutParam,
@@ -134,17 +176,18 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
       outputSchema: CrossReviewOutputShape,
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
-    async (args, { signal }) =>
+    async (args, extra) =>
       run({
         mode: "cross_check",
         paths: args.paths ?? [],
         claim: args.claim,
         instructions: args.question,
         diff: args.diff,
+        diffRef: args.diffRef,
         agents: args.agents,
         reviewers: args.reviewers,
         timeoutSec: args.timeoutSec,
-      }, signal),
+      }, extra),
   );
 
   registerReview("review");
@@ -154,21 +197,22 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
     "delegate",
     {
       title: "Delegate a bounded task to an external agent",
-      description: "Assign a self-contained task to one agent. Read-only is the default. Workspace-write requires a Codex profile, an explicitly allowed checkout and a workspace path. Agent antigravity-opus runs Claude Opus (effort high) through Antigravity, read-only; use it only when the user asks for agy, Antigravity or Opus through agy.",
+      description: "Assign a self-contained task to one agent. Read-only is the default: the agent gets the task and the files in paths, and no tools. With permission workspace-write the agent edits files in workspace, which must be the root of a linked git worktree (create it with git worktree add; a main checkout is refused) of a repository the server allows, or an explicitly listed checkout. Codex can also run commands there, without network; Antigravity agents only edit files. The agent does not commit: the result lists the changed files in changes. Agent antigravity-opus runs Claude Opus (effort high) through Antigravity; use it only when the user asks for agy, Antigravity or Opus through agy. status shows which agents may write and where.",
       inputSchema: {
         task: z.string().trim().min(1).max(50_000),
         agent: z.enum(AGENT_IDS).optional()
-          .describe('codex (default; read-only or workspace-write), antigravity (Gemini, read-only) or antigravity-opus (Claude Opus through agy, read-only).'),
+          .describe('codex (default), antigravity (Gemini) or antigravity-opus (Claude Opus through agy).'),
         permission: z.enum(PERMISSIONS).optional(),
-        workspace: z.string().max(4096).optional(),
+        workspace: z.string().max(4096).optional().describe("workspace-write only: absolute path of the worktree root to edit."),
         paths: pathsParam.optional(),
         timeoutSec: timeoutParam,
       },
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     },
-    async (req, { signal }) => {
+    async (req, extra) => {
       try {
-        return result(await runDelegate(req, deps, writableRoots, signal));
+        const agent = req.agent ?? registry.defaultDelegate;
+        return result(await withProgress(extra, (onState) => runDelegate(req, deps, extra.signal, (state) => onState(agent, state))));
       } catch (error) {
         return failure(error);
       }
@@ -179,7 +223,7 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
     name,
     {
       title: "Check agent profiles and CLI setup",
-      description: "Lists configured agents, model and effort, supported permissions, sign-in checks and permitted roots.",
+      description: "Lists configured agents, model and effort, supported permissions, how many tasks each runs at once, sign-in checks, the roots that may be read, and where write delegation is allowed.",
       inputSchema: {},
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
@@ -198,6 +242,7 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
         version: VERSION,
         allowedRoots: roots,
         writableRoots,
+        worktreeRepos,
         defaultReview: registry.defaultReview,
         defaultDelegate: registry.defaultDelegate,
         agents: profiles.map(({ reviewer: _reviewer, ...profile }) => profile),

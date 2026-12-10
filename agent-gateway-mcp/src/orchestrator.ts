@@ -1,11 +1,12 @@
 import path from "node:path";
 import type { Config } from "./config.js";
+import { resolveDiff, type DiffRef, type GitContext } from "./git.js";
 import { collectFiles, PathAccessError } from "./pathGuard.js";
 import { buildPrompt, type PromptInput } from "./prompt.js";
 import type { Redactor } from "./secrets.js";
 import type { Comparison, CrossReviewOutput, Finding, ReviewerName, ReviewerResult } from "./schema.js";
 import { ReviewerError } from "./adapters/types.js";
-import type { AgentProfile, AgentRegistry, ReviewAgentId } from "./registry.js";
+import type { AgentId, AgentProfile, AgentRegistry, ReviewAgentId, TaskState } from "./registry.js";
 
 export interface CrossReviewRequest {
   mode: PromptInput["mode"];
@@ -13,6 +14,8 @@ export interface CrossReviewRequest {
   paths: string[];
   instructions?: string;
   diff?: string;
+  /** Where to take the diff from, in place of `diff`. */
+  diffRef?: DiffRef;
   claim?: string;
   reviewers?: ReviewerName[];
   agents?: ReviewAgentId[];
@@ -25,6 +28,11 @@ export interface Deps {
   roots: string[];
   registry: AgentRegistry;
   deniedPaths: string[];
+  /** Exact checkouts that may be written to (realpath-resolved). */
+  writableRoots: string[];
+  /** Directories whose repositories' linked worktrees may be written to (realpath-resolved). */
+  worktreeRepos: string[];
+  git: GitContext;
   redactor: Redactor;
   log: (msg: string) => void;
 }
@@ -60,9 +68,9 @@ export function compareFindings(codex: ReviewerResult | undefined, gemini: Revie
   };
 }
 
-async function runOne(profile: AgentProfile & { reviewer: ReviewerName }, prompt: string, timeoutMs: number, deps: Deps, signal?: AbortSignal): Promise<ReviewerResult> {
+async function runOne(profile: AgentProfile & { reviewer: ReviewerName }, prompt: string, timeoutMs: number, deps: Deps, signal?: AbortSignal, onState?: (state: TaskState) => void): Promise<ReviewerResult> {
   const started = Date.now();
-  const result = await deps.registry.execute(profile, { kind: "review", prompt, timeoutMs, permission: "read-only", signal });
+  const result = await deps.registry.execute(profile, { kind: "review", prompt, timeoutMs, permission: "read-only", signal }, onState);
   if (!("output" in result)) throw new ReviewerError("The adapter did not return a review report.");
   const { output } = result;
   return {
@@ -77,16 +85,30 @@ async function runOne(profile: AgentProfile & { reviewer: ReviewerName }, prompt
   };
 }
 
-export async function runCrossReview(req: CrossReviewRequest, deps: Deps, signal?: AbortSignal): Promise<CrossReviewOutput> {
+export async function runCrossReview(
+  req: CrossReviewRequest,
+  deps: Deps,
+  signal?: AbortSignal,
+  onState?: (agent: AgentId, state: TaskState | "done") => void,
+): Promise<CrossReviewOutput> {
   signal?.throwIfAborted();
   const { config } = deps;
   const hasStandaloneClaim = req.mode === "cross_check" && Boolean(req.claim?.trim()) && req.paths.length === 0;
-  if (!hasStandaloneClaim && req.paths.length === 0 && !req.diff?.trim()) {
+  if (req.diff?.trim() && req.diffRef) throw new PathAccessError("Give either diff or diffRef, not both.");
+  if (!hasStandaloneClaim && req.paths.length === 0 && !req.diff?.trim() && !req.diffRef) {
     throw new PathAccessError("Give at least one path or a diff to review.");
   }
 
   const { files, skipped } = await collectFiles(req.paths, deps.roots, config, deps.deniedPaths);
-  if (!hasStandaloneClaim && files.length === 0 && !req.diff?.trim()) {
+  const resolved = req.diffRef
+    ? await resolveDiff(req.diffRef, deps.git, deps.roots, deps.deniedPaths, config.maxDiffBytes, signal)
+    : undefined;
+  if (resolved) skipped.push(...resolved.skipped);
+  const diff = resolved ? resolved.diff : req.diff;
+  if (!hasStandaloneClaim && files.length === 0 && !diff?.trim()) {
+    if (resolved) {
+      throw new PathAccessError(`Nothing to review: the diff from ${resolved.base.slice(0, 12)} is empty${skipped.length ? " after leaving out refused files" : ""}.`);
+    }
     throw new PathAccessError(
       `No readable files to review. Skipped: ${skipped.map((s) => `${s.path} (${s.reason})`).join("; ") || "none"}`,
     );
@@ -95,7 +117,7 @@ export async function runCrossReview(req: CrossReviewRequest, deps: Deps, signal
   const active = deps.registry.reviewAgents(req.agents, req.reviewers);
   const wanted = new Set(active.map((profile) => profile.reviewer));
   const timeoutMs = req.timeoutSec ? req.timeoutSec * 1000 : config.defaultTimeoutMs;
-  const input: PromptInput = { mode: req.mode, kind: req.kind, files, instructions: req.instructions, diff: req.diff, claim: req.claim };
+  const input: PromptInput = { mode: req.mode, kind: req.kind, files, instructions: req.instructions, diff, claim: req.claim };
   const prompt = (profile: AgentProfile) => deps.redactor.redact(buildPrompt(input, { inlineSchema: !profile.adapter.enforcesSchema }));
 
   deps.log(`${req.mode}: ${files.length} file(s), agents=${active.map((profile) => profile.id).join(",")}`);
@@ -104,7 +126,10 @@ export async function runCrossReview(req: CrossReviewRequest, deps: Deps, signal
   const startedAt = Date.now();
   const finishedAt: number[] = [];
   const settled = await Promise.allSettled(
-    active.map((r, i) => runOne(r, prompt(r), timeoutMs, deps, signal).finally(() => (finishedAt[i] = Date.now()))),
+    active.map((r, i) => runOne(r, prompt(r), timeoutMs, deps, signal, (state) => onState?.(r.id, state)).finally(() => {
+      finishedAt[i] = Date.now();
+      onState?.(r.id, "done");
+    })),
   );
 
   const results: ReviewerResult[] = settled.map((s, i) => {
@@ -138,6 +163,7 @@ export async function runCrossReview(req: CrossReviewRequest, deps: Deps, signal
     comparison: compareFindings(byName("codex"), byName("gemini")),
     files: files.map((f) => f.path),
     skipped,
+    ...(resolved ? { diffRef: { repo: resolved.repo, base: resolved.base, head: resolved.head, files: resolved.files } } : {}),
   };
   return deps.redactor.redactDeep(out);
 }

@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import type { Config } from "../config.js";
 import { ParseError, parseModelOutput } from "../parse.js";
@@ -15,6 +16,30 @@ import { CliAdapter, ReviewerError, tail, type AgentAdapter, type AgentOutcome, 
 const READ_ONLY_SETTINGS = JSON.stringify({
   permissions: { deny: ["read_file(*)", "write_file(*)", "command(*)", "mcp(*)", "read_url(*)", "execute_url(*)"] },
 });
+
+/** Home-directory locations that hold credentials or other applications' data. */
+const SECRET_HOME_DIRS = [
+  ".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".codex", ".gemini", ".antigravity", ".claude", ".config",
+  ".1password", ".password-store", ".netrc", ".npmrc", ".git-credentials", "Library/Keychains", "Library/Application Support",
+];
+
+/**
+ * Per-run settings for a write task (`--mode accept-edits` in a linked worktree): the agent may
+ * read and edit files, so shell, MCP and URLs stay denied, and credential locations in the home
+ * directory plus the configured denied paths are denied for reading and writing.
+ */
+export function writeSettings(home: string, deniedPaths: readonly string[]): string {
+  const secret = [...SECRET_HOME_DIRS.map((entry) => path.join(home, entry)), ...deniedPaths];
+  return JSON.stringify({
+    permissions: {
+      deny: [
+        "command(*)", "mcp(*)", "read_url(*)", "execute_url(*)",
+        ...secret.map((entry) => `read_file(${entry})`),
+        ...secret.map((entry) => `write_file(${entry})`),
+      ],
+    },
+  });
+}
 
 /**
  * Gemini through the official Antigravity CLI (`agy`) in headless mode, signed in
@@ -46,6 +71,9 @@ const READ_ONLY_SETTINGS = JSON.stringify({
  */
 export class AgyAdapter extends CliAdapter implements AgentAdapter {
   readonly enforcesSchema = false;
+  /** Shell commands are denied in every mode. */
+  readonly runsCommands = false;
+  private readonly home: string;
 
   private readonly model?: string;
   private readonly effort?: string;
@@ -53,11 +81,12 @@ export class AgyAdapter extends CliAdapter implements AgentAdapter {
   /** model/effort default to the Gemini review profile (AGY_MODEL / AGY_EFFORT). */
   constructor(private readonly config: Config, env: NodeJS.ProcessEnv, profile?: { model?: string; effort?: string }) {
     super(config.agyBin, env);
+    this.home = env.HOME?.trim() || os.homedir();
     this.model = profile ? profile.model : config.agyModel;
     this.effort = profile ? profile.effort : config.agyEffort;
   }
 
-  buildArgs(timeoutMs: number, schemaFile?: string): string[] {
+  buildArgs(timeoutMs: number, schemaFile?: string, write?: { deniedPaths: readonly string[] }): string[] {
     // Let agy stop itself a little before we kill it, so it can report its status.
     const printTimeoutSec = Math.max(10, Math.floor(timeoutMs / 1000) - 5);
     const args = [
@@ -67,9 +96,9 @@ export class AgyAdapter extends CliAdapter implements AgentAdapter {
       "--output-format",
       "stream-json",
       "--mode",
-      "plan",
+      write ? "accept-edits" : "plan",
       "--settings",
-      READ_ONLY_SETTINGS,
+      write ? writeSettings(this.home, write.deniedPaths) : READ_ONLY_SETTINGS,
       "--print-timeout",
       `${printTimeoutSec}s`,
     ];
@@ -86,7 +115,8 @@ export class AgyAdapter extends CliAdapter implements AgentAdapter {
   }
 
   async execute(ctx: AgentTask): Promise<AgentOutcome> {
-    if (ctx.permission !== "read-only") throw new ReviewerError("Antigravity supports read-only tasks only.");
+    const write = ctx.permission === "workspace-write" ? { deniedPaths: ctx.deniedPaths } : undefined;
+    if (write && !this.config.agyWorkspaceWrite) throw new ReviewerError("Antigravity write tasks are not enabled (AGY_WORKSPACE_WRITE).");
     let schemaFile: string | undefined;
     if (ctx.kind === "review" && this.config.agyJsonSchema) {
       schemaFile = path.join(ctx.workDir, "review-output.schema.json");
@@ -94,8 +124,9 @@ export class AgyAdapter extends CliAdapter implements AgentAdapter {
     }
 
     const res = await this.run({
-      args: this.buildArgs(ctx.timeoutMs, schemaFile),
-      cwd: ctx.workDir,
+      args: this.buildArgs(ctx.timeoutMs, schemaFile, write),
+      // A write task works in the worktree itself; everything else runs in an empty scratch directory.
+      cwd: ctx.permission === "workspace-write" ? ctx.workspace : ctx.workDir,
       stdin: AgyAdapter.stdinMessage(ctx.prompt),
       timeoutMs: ctx.timeoutMs,
       signal: ctx.signal,
