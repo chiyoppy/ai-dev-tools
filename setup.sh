@@ -135,7 +135,7 @@ else
     note "previous registration saved to $backup"
     "$claude" mcp remove "$name" --scope user >/dev/null
   fi
-  "$claude" mcp add-json --scope user "$name" "$(field entry)" >/dev/null
+  "$claude" mcp add-json "$name" "$(field entry)" --scope user >/dev/null
   note "registered. Restart Claude Code sessions that are already open."
 fi
 
