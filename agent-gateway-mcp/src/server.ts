@@ -8,12 +8,12 @@ import { runCrossReview, type Deps } from "./orchestrator.js";
 import { resolveRoots } from "./pathGuard.js";
 import { runDelegate } from "./delegate.js";
 import { REVIEW_KINDS } from "./prompt.js";
-import { PERMISSIONS } from "./adapters/types.js";
+import { EFFORTS, MODEL_ID, PERMISSIONS } from "./adapters/types.js";
 import { AGENT_IDS, AgentRegistry, REVIEW_AGENT_IDS } from "./registry.js";
 import { CrossReviewOutputShape, REVIEWERS } from "./schema.js";
 import { Redactor } from "./secrets.js";
 
-export const VERSION = "0.3.0";
+export const VERSION = "0.4.0";
 
 type ToolExtra = RequestHandlerExtra<ServerRequest, ServerNotification>;
 
@@ -46,6 +46,9 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
   const server = new McpServer({ name: "agent-gateway-mcp", version: VERSION });
   const agentsParam = z.array(z.enum(REVIEW_AGENT_IDS)).min(1).max(REVIEW_AGENT_IDS.length).optional()
     .describe("Agent profiles. The defaults are listed by status.");
+  const modelParam = z.string().regex(MODEL_ID, "A model id: letters, digits, dot, colon, hyphen, underscore.");
+  const modelsParam = z.object({ codex: modelParam.optional(), antigravity: modelParam.optional() }).strict().optional()
+    .describe('Model per agent for this call only, e.g. {"codex":"gpt-6.2-sol"}. Without it each agent uses the model status lists. For antigravity the id must be one status lists under models.');
   const result = (value: Record<string, unknown>) => {
     const safe = redactor.redactDeep(value);
     return { content: [{ type: "text" as const, text: JSON.stringify(safe, null, 2) }], structuredContent: safe };
@@ -137,6 +140,7 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
         diff: z.string().max(500_000).optional().describe("Optional unified diff; the review then focuses on these changes."),
         diffRef: diffRefParam,
         agents: agentsParam,
+        models: modelsParam,
         reviewers: reviewersParam,
         timeoutSec: timeoutParam,
       },
@@ -146,6 +150,7 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
     async (args, extra) =>
       run({
         mode: "review",
+        models: args.models,
         kind: args.kind,
         paths: args.paths ?? [],
         instructions: args.instructions,
@@ -170,6 +175,7 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
         diff: z.string().max(500_000).optional(),
         diffRef: diffRefParam,
         agents: agentsParam,
+        models: modelsParam,
         reviewers: reviewersParam,
         timeoutSec: timeoutParam,
       },
@@ -179,6 +185,7 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
     async (args, extra) =>
       run({
         mode: "cross_check",
+        models: args.models,
         paths: args.paths ?? [],
         claim: args.claim,
         instructions: args.question,
@@ -197,11 +204,15 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
     "delegate",
     {
       title: "Delegate a bounded task to an external agent",
-      description: "Assign a self-contained task to one agent. Read-only is the default: the agent gets the task and the files in paths, and no tools. With permission workspace-write the agent edits files in workspace, which must be the root of a linked git worktree (create it with git worktree add; a main checkout is refused) of a repository the server allows, or an explicitly listed checkout. The agent can also run commands there (tests, builds) inside its sandbox; Codex has no network. The agent does not commit: the result lists the changed files in changes. Agent antigravity-opus runs Claude Opus (effort high) through Antigravity; use it only when the user asks for agy, Antigravity or Opus through agy. status shows which agents may write and where.",
+      description: "Assign a self-contained task to one agent. Read-only is the default: the agent gets the task and the files in paths, and no tools. With permission workspace-write the agent edits files in workspace, which must be the root of a linked git worktree (create it with git worktree add; a main checkout is refused) of a repository the server allows, or an explicitly listed checkout. The agent can also run commands there (tests, builds) inside its sandbox; Codex has no network. The agent does not commit: the result lists the changed files in changes. agent picks the CLI and plan, model picks the model for this task (status lists what each agent offers and its default). status also shows which agents may write and where.",
       inputSchema: {
         task: z.string().trim().min(1).max(50_000),
         agent: z.enum(AGENT_IDS).optional()
-          .describe('codex (default), antigravity (Gemini) or antigravity-opus (Claude Opus through agy).'),
+          .describe('Which CLI and plan runs the task: codex (default, OpenAI), antigravity (Google plan, Gemini by default) or antigravity-opus (Google plan, Claude Opus by default).'),
+        model: modelParam.optional()
+          .describe("Model for this task only, in place of the agent's default. For the antigravity agents it must be one of the ids status lists under models (any vendor the plan offers); for codex, a model the ChatGPT plan offers."),
+        effort: z.enum(EFFORTS).optional()
+          .describe("Reasoning effort for this task only. Antigravity ids that end in -low, -medium or -high already fix it."),
         permission: z.enum(PERMISSIONS).optional(),
         workspace: z.string().max(4096).optional().describe("workspace-write only: absolute path of the worktree root to edit."),
         paths: pathsParam.optional(),
@@ -229,11 +240,14 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
     },
     async () => {
       const checks = await Promise.allSettled(registry.profiles.map((profile) => registry.status(profile)));
+      const offered = await Promise.allSettled(registry.profiles.map((profile) => registry.models(profile)));
       const profiles = registry.profiles.map(({ adapter: _adapter, reviewer, ...profile }, index) => {
         const check = checks[index]!;
         return {
           ...profile,
           reviewer,
+          // What `model` may be for this agent; null when the CLI cannot list its models.
+          models: offered[index]!.status === "fulfilled" ? (offered[index] as PromiseFulfilledResult<string[] | null>).value : null,
           connection: check.status === "fulfilled" ? check.value
             : { ok: false, authentication: "unavailable", detail: String(check.reason) },
         };

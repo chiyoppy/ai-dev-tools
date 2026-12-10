@@ -1,6 +1,6 @@
 {
   "name": "agent-gateway-mcp",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Local stdio MCP gateway for Codex and Antigravity CLI agents.",
   "type": "module",
   "license": "MIT",

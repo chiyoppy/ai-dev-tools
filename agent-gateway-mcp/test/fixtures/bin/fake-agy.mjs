@@ -5,6 +5,7 @@ import path from "node:path";
 
 const mode = path.basename(process.argv[1]).replace(/^fake-agy-?/, "").replace(/\.mjs$/, "") || "ok";
 const args = process.argv.slice(2);
+const MODELS = ["gemini-4-neon-low", "gemini-4-neon-high", "claude-opus-5-5-low", "claude-opus-5-5-medium", "claude-opus-5-5-high"];
 const get = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
 
 if (args[0] === "--version") {
@@ -14,7 +15,7 @@ if (args[0] === "--version") {
 
 if (args[0] === "models") {
   if (mode === "nologin") process.exit(1);
-  process.stdout.write("gemini-4-neon-high\nclaude-opus-5-5-low\nclaude-opus-5-5-medium\nclaude-opus-5-5-high\n");
+  process.stdout.write(`${MODELS.join("\n")}\n`);
   process.exit(0);
 }
 
@@ -57,7 +58,9 @@ if (write && (deny.includes("write_file(*)") || deny.includes("read_file(*)"))) 
 if (write && !fs.existsSync(path.join(process.cwd(), ".git"))) problems.push("write task is not running in a checkout");
 if (!write && fs.readdirSync(process.cwd()).some((name) => !name.endsWith(".schema.json"))) problems.push("read-only task is not in an empty scratch directory");
 const model = get("--model");
-if (!["gemini-4-neon-high", "claude-opus-5-5-high"].includes(model) || get("--effort") !== "high") problems.push("not Neon/high or Opus/high");
+// As the real agy: the model must be one it lists, and --effort must match the id's suffix.
+if (!MODELS.includes(model)) problems.push(`model ${model} not recognized`);
+else if (!model.endsWith(`-${get("--effort")}`)) problems.push(`effort ${get("--effort")} does not match ${model}`);
 if (process.env.GEMINI_API_KEY) problems.push("Gemini key passed to agy");
 if (process.env.OPENAI_API_KEY) problems.push("OpenAI key leaked into agy env");
 const isReview = !stdin.includes("Task:\n");

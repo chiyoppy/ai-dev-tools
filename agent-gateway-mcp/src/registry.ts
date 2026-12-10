@@ -99,6 +99,12 @@ export class AgentRegistry {
     return this.lock.run(`workspace-${checkout}`, MAX_TASK_MS + 10_000, run, { required: true, signal: task.signal });
   }
 
+  /** Model ids the agent's CLI offers, or null when it cannot list them. */
+  async models(profile: AgentProfile): Promise<string[] | null> {
+    const list = profile.adapter.models?.bind(profile.adapter);
+    return list ? this.inScratch((workDir) => list(workDir)) : null;
+  }
+
   async status(profile: AgentProfile) {
     const existing = this.statusChecks.get(profile.id);
     if (existing) return existing;

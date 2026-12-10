@@ -4,9 +4,18 @@ This machine has the `agent-gateway-mcp` MCP server. It runs Codex (OpenAI) and 
 
 Never start `codex` or `agy` from Bash to get a review, a second opinion or delegated work. Use the gateway tools. A hook may refuse the direct command. Running `codex login`, `agy models` and other commands that do no model work is fine.
 
+## Which model runs split-off work
+
+You are the orchestrator. Before you hand work to anyone else (an `Agent` subagent, a pstack panel seat, a review, a delegated implementation), read `~/.claude/rules/agent-gateway-models.md` and use the seats in the row that fits the work. The user edits that file to swap models, so do not fall back to your own habit when a row exists.
+
+- A `claude ...` seat is an `Agent` subagent with that model.
+- A `codex ...` or `antigravity ...` seat is a gateway call: `delegate` for work, `review` or `cross_check` for a review. Pass the seat's model as `model` (`delegate`) or in `models` (`review`, `cross_check`), and its effort as `effort`. Leave them out when the seat names no model.
+- If the user names a model for one task, that wins over the file for that task.
+- If a seat cannot run (the agent is not ready in `status`, the model is not offered, write delegation is not available for a task that must edit), say so and use the next seat in the row. Do not silently replace it with the session model.
+
 ## pstack seats
 
-In Claude Code, pstack runs a non-Claude model slug on the session model, and `setup-pstack` writes such a seat as `inherit-parent` in `~/.claude/rules/pstack-models.md`. In a panel role that seat only repeats the parent model. Replace it as below. Claude seats (`fable`, `opus`, `sonnet`, `haiku`) stay `Agent` subagents exactly as the skill says. Do not edit `pstack-models.md` for this.
+In Claude Code, pstack runs a non-Claude model slug on the session model, and `setup-pstack` writes such a seat as `inherit-parent` in `~/.claude/rules/pstack-models.md`. In a panel role that seat only repeats the parent model. Replace it as below, with the agents and models that `agent-gateway-models.md` gives for the role. Claude seats (`fable`, `opus`, `sonnet`, `haiku`) stay `Agent` subagents exactly as the skill says. Do not edit `pstack-models.md` for this.
 
 | pstack role | What to do in place of the `inherit-parent` or non-Claude seat |
 | --- | --- |
@@ -14,7 +23,7 @@ In Claude Code, pstack runs a non-Claude model slug on the session model, and `s
 | `arena runners` | One `delegate` with `permission: "workspace-write"` per outside seat (`codex`, then `antigravity`), each in its own worktree, with the same task every candidate gets. |
 | `arena cross-judge pool` | The judge must come from another vendor, so use a read-only `delegate` to `codex` or `antigravity` with the candidate paths in `paths` and the rubric in `task`. Do not skip the judge because no other-vendor subagent exists. |
 | A second opinion (poteto-mode: "the same prompt on another vendor's model") | `cross_check` with your analysis as `claim` and the evidence in `paths` or `diffRef`. |
-| `swarm workers` and every other role | Unchanged. Use `delegate` with `agent: "antigravity-opus"` only when the user asks for agy, Antigravity or Opus through agy. |
+| `swarm workers` and every other role | As `agent-gateway-models.md` says for the role. A gateway seat is one `delegate` per worker; an agent runs only as many at once as `status` shows, so keep large fan-outs on Claude seats unless the file says otherwise. |
 
 Say in your report which seats ran through the gateway, on which agent and model.
 

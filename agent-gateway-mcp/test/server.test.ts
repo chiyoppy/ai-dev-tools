@@ -346,6 +346,35 @@ describe("worktree delegation", () => {
       .toMatchObject({ status: "ok" });
   });
 
+  it("runs one task on the model and effort the caller names, and refuses a model the CLI does not offer", async () => {
+    const client = await connect();
+    const ask = async (extra: Record<string, unknown>) =>
+      client.callTool({ name: "delegate", arguments: { task: "Summarize the file.", paths: [file], ...extra } });
+    expect((await ask({ model: "gpt-6.2-luna", effort: "high" })).structuredContent)
+      .toMatchObject({ agent: "codex", model: "gpt-6.2-luna", status: "ok", response: "Delegated result by gpt-6.2-luna (high)." });
+    expect((await ask({ agent: "antigravity", model: "claude-opus-5-5-medium" })).structuredContent)
+      .toMatchObject({ agent: "antigravity", model: "claude-opus-5-5-medium", status: "ok", response: "Delegated analysis by claude-opus-5-5-medium." });
+    expect((await ask({ agent: "antigravity-opus", model: "gemini-4-neon-low" })).structuredContent)
+      .toMatchObject({ model: "gemini-4-neon-low", status: "ok" });
+    // The default is untouched by an earlier call.
+    expect((await ask({ agent: "antigravity" })).structuredContent).toMatchObject({ model: "gemini-4-neon-high", status: "ok" });
+
+    const unknown = (await ask({ agent: "antigravity", model: "gemini-9-none-high" })).structuredContent as { status: string; error: string };
+    expect(unknown.status).toBe("error");
+    expect(unknown.error).toContain("is not in `agy models`. Offered: gemini-4-neon-low, gemini-4-neon-high");
+    const mismatch = (await ask({ agent: "antigravity", model: "claude-opus-5-5-low", effort: "high" })).structuredContent as { error: string };
+    expect(mismatch.error).toContain('has effort "low"');
+    expect((await ask({ model: "x; rm -rf ~" })).isError).toBe(true);
+
+    const review = await client.callTool({ name: "review", arguments: { paths: [file], models: { codex: "gpt-6.2-luna", antigravity: "gemini-4-neon-low" } } });
+    expect((review.structuredContent as { results: { reviewer: string; model: string; status: string }[] }).results.map(({ reviewer, model, status }) => [reviewer, model, status]))
+      .toEqual([["codex", "gpt-6.2-luna", "ok"], ["gemini", "gemini-4-neon-low", "ok"]]);
+    expect((await client.callTool({ name: "review", arguments: { paths: [file], models: { "antigravity-opus": "x" } } })).isError).toBe(true);
+
+    const status = (await client.callTool({ name: "status", arguments: {} })).structuredContent as { agents: { id: string; models: string[] | null }[] };
+    expect(status.agents.map(({ id, models }) => [id, models?.length ?? null])).toEqual([["codex", null], ["antigravity", 5], ["antigravity-opus", 5]]);
+  });
+
   it("keeps one writer per worktree even when the agent has a free slot", async () => {
     const { worktree } = await repository("wt-busy");
     const lockDir = path.join(tmp, "worktree-locks");

@@ -25,7 +25,6 @@ if (mode === "slow") {
   for (const arg of [
     'forced_login_method="chatgpt"', 'approval_policy="never"', 'model_provider="openai"',
     'web_search="disabled"', 'mcp_servers={}', "--ignore-user-config", "--ignore-rules",
-    'model_reasoning_effort="medium"',
   ]) if (!has(arg)) problems.push(`missing ${arg}`);
   if (!write && (!has("shell_tool") || !has("unified_exec") || has("--add-dir"))) problems.push("read tools enabled");
   if (write && (!has("--add-dir") || get("--add-dir") === process.cwd())) problems.push("missing explicit workspace");
@@ -34,7 +33,12 @@ if (mode === "slow") {
     && arg.includes('"**/.env"="deny"') && arg.includes('"**/.git"="deny"') && !arg.includes('":root"'))) {
     problems.push("workspace filesystem policy missing");
   }
-  if (get("--model") !== "gpt-6.2-sol") problems.push("not Sol");
+  // The default is Sol at medium effort; a caller may pick another model and effort for one task.
+  const model = get("--model");
+  const effort = /model_reasoning_effort="(\w+)"/.exec(args.join(" "))?.[1];
+  const picked = model !== "gpt-6.2-sol" || effort !== "medium";
+  if (!["gpt-6.2-sol", "gpt-6.2-luna"].includes(model)) problems.push(`unknown model ${model}`);
+  if (!effort) problems.push("missing model_reasoning_effort");
   if (process.env.OPENAI_API_KEY || process.env.CODEX_API_KEY || process.env.GEMINI_API_KEY) problems.push("API key leaked into codex env");
   if (stdin.includes("BEGIN OPENSSH PRIVATE KEY") || stdin.includes("synthetic-secret-from-env")) problems.push("secret reached prompt");
   if (has("--output-schema") && !fs.existsSync(get("--output-schema"))) problems.push("schema file missing");
@@ -44,7 +48,7 @@ if (mode === "slow") {
   }
   if (!has("--output-schema")) {
     if (write) fs.writeFileSync(path.join(get("--add-dir"), "changed.txt"), "delegated\n");
-    fs.writeFileSync(get("--output-last-message"), "Delegated result.");
+    fs.writeFileSync(get("--output-last-message"), picked ? `Delegated result by ${model} (${effort}).` : "Delegated result.");
     process.exit(0);
   }
 

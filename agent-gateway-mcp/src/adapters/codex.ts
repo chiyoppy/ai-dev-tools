@@ -24,11 +24,12 @@ export class CodexAdapter extends CliAdapter implements AgentAdapter {
       "-c", 'model_provider="openai"',
       "-c", 'web_search="disabled"',
       "-c", "mcp_servers={}",
-      "--model", this.config.codexModel,
+      "--model", task.model ?? this.config.codexModel,
       "--output-last-message", outFile,
       "--cd", task.workDir,
     ];
-    if (this.config.codexEffort !== "default") args.push("-c", `model_reasoning_effort="${this.config.codexEffort}"`);
+    const effort = task.effort ?? this.config.codexEffort;
+    if (effort !== "default") args.push("-c", `model_reasoning_effort="${effort}"`);
     if (task.permission === "workspace-write") {
       const denied = WORKSPACE_DENY_PATTERNS.map((pattern) => `${JSON.stringify(pattern)}="deny"`).join(",");
       const deniedPaths = task.deniedPaths.map((entry) => `,${JSON.stringify(entry)}="deny"`).join("");

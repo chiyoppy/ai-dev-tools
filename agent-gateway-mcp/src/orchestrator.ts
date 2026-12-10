@@ -19,6 +19,8 @@ export interface CrossReviewRequest {
   claim?: string;
   reviewers?: ReviewerName[];
   agents?: ReviewAgentId[];
+  /** Model per agent for this call only, e.g. { codex: "gpt-6.2-sol" }. */
+  models?: Partial<Record<ReviewAgentId, string>>;
   timeoutSec?: number;
 }
 
@@ -68,16 +70,16 @@ export function compareFindings(codex: ReviewerResult | undefined, gemini: Revie
   };
 }
 
-async function runOne(profile: AgentProfile & { reviewer: ReviewerName }, prompt: string, timeoutMs: number, deps: Deps, signal?: AbortSignal, onState?: (state: TaskState) => void): Promise<ReviewerResult> {
+async function runOne(profile: AgentProfile & { reviewer: ReviewerName }, prompt: string, timeoutMs: number, deps: Deps, signal?: AbortSignal, onState?: (state: TaskState) => void, model?: string): Promise<ReviewerResult> {
   const started = Date.now();
-  const result = await deps.registry.execute(profile, { kind: "review", prompt, timeoutMs, permission: "read-only", signal }, onState);
+  const result = await deps.registry.execute(profile, { kind: "review", prompt, timeoutMs, permission: "read-only", signal, ...(model ? { model } : {}) }, onState);
   if (!("output" in result)) throw new ReviewerError("The adapter did not return a review report.");
   const { output } = result;
   return {
     reviewer: profile.reviewer,
     status: "ok",
     durationMs: Date.now() - started,
-    model: profile.model,
+    model: model ?? profile.model,
     summary: output.summary,
     verdict: output.verdict,
     findings: output.findings,
@@ -126,7 +128,7 @@ export async function runCrossReview(
   const startedAt = Date.now();
   const finishedAt: number[] = [];
   const settled = await Promise.allSettled(
-    active.map((r, i) => runOne(r, prompt(r), timeoutMs, deps, signal, (state) => onState?.(r.id, state)).finally(() => {
+    active.map((r, i) => runOne(r, prompt(r), timeoutMs, deps, signal, (state) => onState?.(r.id, state), req.models?.[r.id as ReviewAgentId]).finally(() => {
       finishedAt[i] = Date.now();
       onState?.(r.id, "done");
     })),
