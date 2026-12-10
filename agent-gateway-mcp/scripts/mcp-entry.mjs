@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Works out the Claude Code registration of agent-gateway-mcp for setup.sh.
-//   mcp-entry.mjs plan  [--home DIR] [--projects-root DIR] [--codex PATH] [--agy PATH] [--agy-write on|off]
+//   mcp-entry.mjs plan  [--home DIR] [--projects-root DIR] [--codex PATH] [--agy PATH] [--agy-write on|off] [--node PATH]
 //       prints {"changed", "exists", "entry", "previous"}; nothing is written.
 //   mcp-entry.mjs check [--home DIR]
 //       starts the registered server, calls its status tool and prints a summary.
@@ -47,7 +47,10 @@ export function planEntry(previous, { repo, node, projectsRoot, codex, agy, agyW
   if (agyWrite === "on") env.AGY_WORKSPACE_WRITE = "1";
   if (agyWrite === "off") env.AGY_WORKSPACE_WRITE = "0";
   // Keep the Node.js the registration already uses, if it is still there.
-  const command = typeof previous?.command === "string" && path.isAbsolute(previous.command) && existsSync(previous.command) ? previous.command : node;
+  const keep = typeof previous?.command === "string" && path.isAbsolute(previous.command) && existsSync(previous.command)
+    // The same binary under a versioned path (e.g. Homebrew's Cellar) is replaced by the stable path.
+    && !(previous.command !== node && existsSync(node) && realpathSync(previous.command) === realpathSync(node) && realpathSync(node) !== node);
+  const command = keep ? previous.command : node;
   const entry = { type: "stdio", command, args: [path.join(repo, NAME, "dist", "index.js")], env };
   const same = previous && previous.command === entry.command && (previous.type ?? "stdio") === "stdio"
     && JSON.stringify(previous.args) === JSON.stringify(entry.args)
@@ -95,7 +98,7 @@ async function main() {
   assert(command === "plan", "Usage: mcp-entry.mjs plan|check [options]");
   const plan = planEntry(await registered(home), {
     repo: path.resolve(import.meta.dirname, "../.."),
-    node: process.execPath,
+    node: opts.node ? path.resolve(opts.node) : process.execPath,
     projectsRoot: opts["projects-root"] && path.resolve(opts["projects-root"]),
     defaultProjectsRoot: path.join(home, "Projects"),
     codex: opts.codex,
