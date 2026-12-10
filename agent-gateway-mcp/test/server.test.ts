@@ -150,7 +150,7 @@ describe("review gateway", () => {
       defaultReview: ["codex", "antigravity"], writableRoots: [], worktreeRepos: [],
       agents: [
         { id: "codex", effort: "medium", maxConcurrency: 2, permissions: ["read-only", "workspace-write"], connection: { authentication: "verified" } },
-        { id: "antigravity", effort: "high", maxConcurrency: 2, permissions: ["read-only"], connection: { authentication: "unverified" } },
+        { id: "antigravity", effort: "high", maxConcurrency: 2, permissions: ["read-only", "workspace-write"], connection: { authentication: "unverified" } },
         { id: "antigravity-opus", model: "claude-opus-5-5-high", effort: "high", connection: { ok: true } },
       ],
     });
@@ -229,10 +229,12 @@ describe("delegation", () => {
     expect((await disabled.callTool({ name: "delegate", arguments: args })).isError).toBe(true);
     for (const denied of [
       { ...args, workspace: undefined }, { ...args, workspace: root }, { ...args, workspace: outsideLink },
-      { ...args, agent: "antigravity" }, { ...args, paths: [file] },
+      { ...args, paths: [file] },
     ]) {
       expect((await enabled.callTool({ name: "delegate", arguments: denied })).isError).toBe(true);
     }
+    const agyOff = await connect(env({ AGENT_GATEWAY_WRITABLE_ROOTS: workspace, AGY_WORKSPACE_WRITE: "0" }));
+    expect((await agyOff.callTool({ name: "delegate", arguments: { ...args, agent: "antigravity" } })).isError).toBe(true);
     expect((await enabled.callTool({ name: "delegate", arguments: args })).structuredContent)
       .toMatchObject({ permission: "workspace-write", status: "ok" });
     expect(await fs.readFile(path.join(workspace, "changed.txt"), "utf8")).toBe("delegated\n");
@@ -323,13 +325,13 @@ describe("worktree delegation", () => {
     await expect(fs.access(path.join(worktree, "changed.txt"))).rejects.toMatchObject({ code: "ENOENT" });
   });
 
-  it("lets Antigravity edit a worktree only when enabled, in accept-edits mode", async () => {
+  it("lets Antigravity edit a worktree in accept-edits mode unless turned off", async () => {
     const { worktree } = await repository("wt-agy");
     const args = { task: "Write a test artifact.", permission: "workspace-write", workspace: worktree };
-    const off = await connect(env({ AGENT_GATEWAY_WORKTREE_REPOS: root }));
+    const off = await connect(env({ AGENT_GATEWAY_WORKTREE_REPOS: root, AGY_WORKSPACE_WRITE: "0" }));
     expect((await off.callTool({ name: "delegate", arguments: { ...args, agent: "antigravity" } })).isError).toBe(true);
 
-    const on = await connect(env({ AGENT_GATEWAY_WORKTREE_REPOS: root, AGY_WORKSPACE_WRITE: "1" }));
+    const on = await connect(env({ AGENT_GATEWAY_WORKTREE_REPOS: root }));
     for (const agent of ["antigravity", "antigravity-opus"]) {
       const response = await on.callTool({ name: "delegate", arguments: { ...args, agent } });
       expect(response.structuredContent, agent).toMatchObject({ agent, status: "ok", changes: { files: ["?? changed-by-agy.txt"] } });

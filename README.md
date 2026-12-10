@@ -59,7 +59,7 @@ pstack がまだ入っていない場合は、スクリプトが案内すると�
 
 **変更を厳しく見てほしいとき。** 「この変更を interrogate して」と頼みます。Claude は自分の系列のモデルに加えて、Codex と Gemini にも同じ変更を調べさせます。差分は Claude が貼り付けるのではなく、ゲートウェイが git から直接取り出します。他社モデルの指摘は、Claude が実際に実行して再現できたものだけが報告に残ります。
 
-**設計や実装を複数案から選びたいとき。** 「arena で3案出して」と頼みます。Claude は案ごとに git worktree を作り、Claude 系の案は自分のサブエージェントに、他社の案は Codex に書かせます。書き込みは worktree の中だけで行われ、元のチェックアウトには触れません。採点は Claude と別の会社のモデル（Codex または Gemini）が行い、Claude が土台にする案を選んで、他の案の良いところを取り込みます。
+**設計や実装を複数案から選びたいとき。** 「arena で3案出して」と頼みます。Claude は案ごとに git worktree を作り、Claude 系の案は自分のサブエージェントに、他社の案は Codex と Antigravity に書かせます。書き込みは worktree の中だけで行われ、元のチェックアウトには触れません。採点は Claude と別の会社のモデル（Codex または Gemini）が行い、Claude が土台にする案を選んで、他の案の良いところを取り込みます。
 
 **自分の分析が合っているか確かめたいとき。** 「この原因分析を Codex と Gemini に確認して」と頼みます。Claude は自分の結論と根拠のファイルを渡し、両者の判定と、食い違った点を返します。
 
@@ -75,7 +75,7 @@ pstack がまだ入っていない場合は、スクリプトが案内すると�
 
 - `--projects-root <ディレクトリ>` は、読み取りと worktree への書き込みを許可する場所を変えます。
 - `--no-hook` は、直接実行を止めるフックを入れません。すでに入っていれば外します。
-- `--agy-write on` は、Antigravity のエージェントにも worktree への書き込みを許可します。既定は off です。Codex と違って、Antigravity にはファイルアクセスを worktree の中だけに閉じ込める仕組みがなく、認証情報の場所を個別に拒否する方式になります。内容を [agent-gateway-mcp/README.md](agent-gateway-mcp/README.md) の「認証と権限」で確認してから有効にしてください。`--agy-write off` で戻せます。
+- `--agy-write off` は、Antigravity のエージェントを読み取り専用にします。既定では Codex と同じく worktree への書き込みを許可しています。Antigravity はシェル、MCP、URL を拒否したまま動き、認証情報の場所は個別に拒否します（詳細は [agent-gateway-mcp/README.md](agent-gateway-mcp/README.md) の「認証と権限」）。`--agy-write on` で戻せます。
 
 同時実行数やモデルなど、それ以外の値は Claude Code の登録にある環境変数で決まります。変えたいときは `claude mcp remove agent-gateway-mcp --scope user` で登録を外し、値を付けて登録し直すか、`~/.claude.json` の該当箇所を編集してください。たとえば `AGENT_GATEWAY_MAX_CONCURRENCY` が同時実行数（既定 2）です。`./setup.sh` は、すでにある値を上書きしません。
 

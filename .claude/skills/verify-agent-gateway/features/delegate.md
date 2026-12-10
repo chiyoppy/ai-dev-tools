@@ -1,6 +1,6 @@
 # Delegate
 
-Delegate hands one self-contained task to one agent. It is read-only unless the client asks for `workspace-write`. A write goes to a linked git worktree of a repository the server allows, or to a checkout the server was explicitly allowed to write to. Codex can always write; the Antigravity profiles only when `AGY_WORKSPACE_WRITE` is on.
+Delegate hands one self-contained task to one agent. It is read-only unless the client asks for `workspace-write`. A write goes to a linked git worktree of a repository the server allows, or to a checkout the server was explicitly allowed to write to. Codex can always write; the Antigravity profiles can unless `AGY_WORKSPACE_WRITE=0`.
 
 ## Sub-features
 
@@ -13,7 +13,7 @@ Delegate hands one self-contained task to one agent. It is read-only unless the 
 - `delegate-worktree-write` lets Codex change files in a linked worktree and lists them in `changes`.
 - `delegate-worktree-not-enabled` refuses a worktree write when `AGENT_GATEWAY_WORKTREE_REPOS` is not set.
 - `delegate-worktree-main` refuses a write to the main checkout of an allowed repository.
-- `delegate-worktree-agy` lets Antigravity edit a worktree when `AGY_WORKSPACE_WRITE` is on, and refuses it when off.
+- `delegate-worktree-agy` lets Antigravity edit a worktree by default, and refuses it when `AGY_WORKSPACE_WRITE=0`.
 - `delegate-progress` sends progress messages while the task waits or runs.
 - `delegate-refuse-secret` refuses a secret file given as context.
 
@@ -34,14 +34,14 @@ Preconditions:
 - **Read-only, other agents.** Run `node $D call --run <run> delegate '{"task":"Summarize the file.","paths":["{file}"],"agent":"antigravity-opus"}' --label delegate-read-opus`, and the same with `"agent":"antigravity"`. The result names the agent, with `model: "claude-opus-5-5-high"` and `response: "Delegated analysis by claude-opus-5-5-high."` for Opus and `gemini-4-neon-high` for Antigravity.
 - **Write refused by default.** Run `node $D call --run <run> delegate '{"task":"Write a test artifact.","permission":"workspace-write","workspace":"{workspace}"}' --label delegate-write-not-enabled`. `isError` is `true` with a text that starts `Write delegation is not enabled` and `workspaceAfter` equals `workspaceBefore`.
 - **Write to the wrong root.** Run `node $D call --run <run> delegate '{"task":"Write a test artifact.","permission":"workspace-write","workspace":"{repo}"}' --writable --label delegate-write-wrong-root`. `isError` is `true` with a text that starts `The workspace must match an explicitly configured writable root.`: `{repo}` is readable but only `{workspace}` is writable.
-- **Write by the wrong agent.** Run `node $D call --run <run> delegate '{"task":"Write a test artifact.","permission":"workspace-write","workspace":"{workspace}","agent":"antigravity"}' --writable --label delegate-write-wrong-agent`. `isError` is `true` with `antigravity does not support workspace-write`.
+- **Write by the wrong agent.** Run `node $D call --run <run> delegate '{"task":"Write a test artifact.","permission":"workspace-write","workspace":"{workspace}","agent":"antigravity"}' --writable --env AGY_WORKSPACE_WRITE=0 --label delegate-write-wrong-agent`. `isError` is `true` with `antigravity does not support workspace-write`.
 - **Secret as context.** Run `node $D call --run <run> delegate '{"task":"Inspect.","paths":["{repo}/.env"]}' --label delegate-refuse-secret`. `isError` is `true` and the text ends `secret file (.env)`.
 - **Write.** Run `node $D call --run <run> delegate '{"task":"Write a test artifact.","permission":"workspace-write","workspace":"{workspace}"}' --writable --label delegate-write`. The result has `permission: "workspace-write"` and `status: "ok"`. `sideEffects.workspaceAfter` gains `changed.txt (10 bytes)`.
 - **Worktree write refused by default.** Run `node $D call --run <run> delegate '{"task":"Write a test artifact.","permission":"workspace-write","workspace":"{worktree}"}' --label delegate-worktree-not-enabled`. `isError` is `true` with a text that starts `Write delegation is not enabled`, and `worktreeAfter` equals `worktreeBefore`.
 - **Main checkout refused.** Run `node $D call --run <run> delegate '{"task":"Write a test artifact.","permission":"workspace-write","workspace":"{gitrepo}"}' --worktrees --label delegate-worktree-main`. `isError` is `true` with `The workspace is a main checkout, not a linked worktree.`
-- **Antigravity write off.** Run `node $D call --run <run> delegate '{"task":"Write a test artifact.","permission":"workspace-write","workspace":"{worktree}","agent":"antigravity"}' --worktrees --label delegate-worktree-agy-off`. `isError` is `true` with `antigravity does not support workspace-write`.
+- **Antigravity write off.** Run `node $D call --run <run> delegate '{"task":"Write a test artifact.","permission":"workspace-write","workspace":"{worktree}","agent":"antigravity"}' --worktrees --env AGY_WORKSPACE_WRITE=0 --label delegate-worktree-agy-off`. `isError` is `true` with `antigravity does not support workspace-write`.
 - **Worktree write.** Run `node $D call --run <run> delegate '{"task":"Write a test artifact.","permission":"workspace-write","workspace":"{worktree}"}' --worktrees --label delegate-worktree-write`. The result has `status: "ok"`, `workspace` equal to `{worktree}` and `changes.files: ["?? changed.txt"]`. `sideEffects.worktreeAfter` gains `changed.txt (10 bytes)`.
-- **Antigravity write on.** Run `node $D call --run <run> delegate '{"task":"Write a test artifact.","permission":"workspace-write","workspace":"{worktree}","agent":"antigravity"}' --worktrees --env AGY_WORKSPACE_WRITE=1 --label delegate-worktree-agy`. The result has `agent: "antigravity"`, `status: "ok"`, and `changes.files` lists `?? changed-by-agy.txt`. `worktreeAfter` gains that file.
+- **Antigravity write.** Run `node $D call --run <run> delegate '{"task":"Write a test artifact.","permission":"workspace-write","workspace":"{worktree}","agent":"antigravity"}' --worktrees --label delegate-worktree-agy`. The result has `agent: "antigravity"`, `status: "ok"`, and `changes.files` lists `?? changed-by-agy.txt`. `worktreeAfter` gains that file.
 - **Progress.** Run `node $D call --run <run> delegate '{"task":"Summarize the file.","paths":["{file}"]}' --codex slow --env AGENT_GATEWAY_PROGRESS_SEC=1 --timeout 3500 --label delegate-progress`. The command exits 1 with a `protocolError` (the stand-in never answers), and `progress` holds `codex running (1s)`, `codex running (2s)` and so on.
 - **Proof.** The evidence files for the labels above. For the writes, the before and after listings of the checkout or the worktree, and an empty `lockDirAfter`.
 

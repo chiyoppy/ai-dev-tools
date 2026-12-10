@@ -64,13 +64,14 @@ it.skipIf(!(await fs.access(entryPoint).then(() => true, () => false)))(
     await fs.writeFile(path.join(home, ".claude.json"), JSON.stringify(config));
     const other = path.join(home, "Work");
     await fs.mkdir(other);
-    const third = await setup(["--projects-root", other, "--agy-write", "on", "--no-hook"]);
+    const third = await setup(["--projects-root", other, "--agy-write", "off", "--no-hook"]);
     expect(third.stdout).toContain("previous registration saved");
     expect((await registration()).env).toMatchObject({
       CODEX_MODEL: "gpt-6.2-sol", AGENT_GATEWAY_MAX_CONCURRENCY: "3", AGENT_GATEWAY_ALLOWED_ROOTS: other,
-      AGENT_GATEWAY_WORKTREE_REPOS: other, AGY_WORKSPACE_WRITE: "1",
+      AGENT_GATEWAY_WORKTREE_REPOS: other, AGY_WORKSPACE_WRITE: "0",
     });
-    expect(third.stdout).toMatch(/antigravity\s+ok\s+gemini-4-neon-high, read-only \+ workspace-write, up to 3 at once/);
+    expect(third.stdout).toContain("agy may write:    no");
+    expect(third.stdout).toMatch(/antigravity\s+ok\s+gemini-4-neon-high, read-only, up to 3 at once/);
     expect(JSON.parse(await fs.readFile(path.join(home, ".claude", "settings.json"), "utf8")).hooks.PreToolUse).toEqual([]);
   },
   60_000,

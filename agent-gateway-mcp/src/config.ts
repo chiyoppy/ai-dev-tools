@@ -35,8 +35,8 @@ export interface Config {
   progressIntervalMs: number;
 }
 
-/** Off until the write-mode restrictions have been confirmed against the installed agy. */
-const AGY_WORKSPACE_WRITE_DEFAULT = false;
+/** On by default; AGY_WORKSPACE_WRITE=0 makes the Antigravity profiles read-only. */
+const AGY_WORKSPACE_WRITE_DEFAULT = true;
 
 function expandHome(value: string): string {
   if (value === "~") return os.homedir();

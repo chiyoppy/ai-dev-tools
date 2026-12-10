@@ -22,7 +22,7 @@ Claude Code や Claude Desktop から Codex と Antigravity に作業を依頼�
 | ID | 既定モデル | Effort | 対応する権限 |
 | --- | --- | --- | --- |
 | `codex` | `gpt-6.2-sol` | `medium` | `read-only`、`workspace-write` |
-| `antigravity` | `gemini-4-neon-high` | `high` | `read-only`。`AGY_WORKSPACE_WRITE=1` で `workspace-write` も |
+| `antigravity` | `gemini-4-neon-high` | `high` | `read-only`, `workspace-write`（`AGY_WORKSPACE_WRITE=0` で `read-only` のみ） |
 | `antigravity-opus` | `claude-opus-5-5-high` | `high` | `antigravity` と同じ（`delegate` 専用） |
 
 `antigravity-opus` は Antigravity のサブスクリプション枠（`agy usage` の「Claude and GPT models」）で Claude Opus 5.5 を動かし、Claude 側の使用量を使わずに作業を委譲するためのプロファイルです。`review` と `cross_check` には参加しません。agy のモデル ID は effort の接尾辞を持ち、`--effort` と食い違うと agy が実行を拒否するため、起動時に `AGY_OPUS_MODEL` と `AGY_OPUS_EFFORT` の整合性を確認します。`status` は `agy models` にそのモデルがあるかも確認します。
@@ -37,7 +37,7 @@ Claude Code や Claude Desktop から Codex と Antigravity に作業を依頼�
   - `AGENT_GATEWAY_WORKTREE_REPOS` の配下にあるリポジトリの、リンクされた git worktree のルート。本体のチェックアウトは拒否します。worktree は呼び出し側が `git worktree add` で作り、依存関係が必要なら先にインストールしておきます。プロジェクトごとの設定は要りません。
   - `AGENT_GATEWAY_WRITABLE_ROOTS` の要素と実パスが一致するディレクトリ（従来の方式）。
 - Codex の権限プロファイルが、そのチェックアウトと実行用ディレクトリへの書き込みを許可し、コマンドのネットワークと追加承認を無効化します。既知の認証ファイルや `.git`、`.claude` はアクセス拒否の対象です。未分類の秘密情報は `AGENT_GATEWAY_DENIED_PATHS` に指定してください。エージェントはコミットしません。結果の `changes` に `git status --porcelain` の内容が入るので、呼び出し側が差分を確認して取り込みます。タイムアウト時は実行済みの変更がディスクに残り得ます。
-- Antigravity の書き込みは `AGY_WORKSPACE_WRITE=1` のときだけ有効です。`--mode accept-edits` で worktree を作業ディレクトリにして実行し、シェル、MCP、URL は拒否したまま、ホーム配下の認証情報の場所（`~/.ssh`、`~/.aws`、`~/.claude`、`~/.config` など）と `AGENT_GATEWAY_DENIED_PATHS` を読み書きとも拒否します。コマンドを実行できないので、テストの実行は呼び出し側が行います。Codex と違い、ファイルアクセスを worktree の中だけに閉じ込める仕組みは拒否リスト以外にありません。既定で無効にしているのはこのためです。`AGY_SANDBOX=1` で agy 自身のサンドボックスを併用できます。
+- Antigravity の書き込みは既定で有効です。`AGY_WORKSPACE_WRITE=0` で無効にできます。`--mode accept-edits` で worktree を作業ディレクトリにして実行し、シェル、MCP、URL は拒否したまま、ホーム配下の認証情報の場所（`~/.ssh`、`~/.aws`、`~/.claude`、`~/.config` など）と `AGENT_GATEWAY_DENIED_PATHS` を読み書きとも拒否します。コマンドを実行できないので、テストの実行は呼び出し側が行います。Codex と違い、ファイルアクセスを worktree の中だけに閉じ込める仕組みは拒否リスト以外にありません。`AGY_SANDBOX=1` で agy 自身のサンドボックスを併用できます。
 - `.claude` は、ホーム直下（`~/.claude`）とプロジェクト内の設定ファイルを読み取り拒否にしています。プロジェクトの `.claude/skills`、`rules`、`commands`、`agents`、`worktrees` は読めます。ディレクトリを `paths` に渡したときは `.claude` の中へは降りないので、必要なものはパスを直接指定してください。
 - `status` は Codex の ChatGPT ログイン状態を確認します。Antigravity は CLI とモデル一覧の取得可否を確認し、ログイン状態は `authentication: "unverified"` と報告します。
 
@@ -110,7 +110,7 @@ claude mcp add agent-gateway-mcp --scope user \
 | `CODEX_MODEL` / `CODEX_EFFORT` | `gpt-6.2-sol` / `medium` |
 | `AGY_MODEL` / `AGY_EFFORT` | `gemini-4-neon-high` / `high` |
 | `AGY_OPUS_MODEL` / `AGY_OPUS_EFFORT` | `claude-opus-5-5-high` / `high`。接尾辞と effort を揃える |
-| `AGY_WORKSPACE_WRITE` | `false`。Antigravity に worktree への書き込みを許可する |
+| `AGY_WORKSPACE_WRITE` | `true`。Antigravity に worktree への書き込みを許可する。`0` で読み取り専用 |
 | `AGY_JSON_SCHEMA` / `AGY_SANDBOX` | `true` / `false`。追加の端末サンドボックスはオプション |
 | `GIT_BIN` | `git`。`diffRef` と worktree の確認に使う |
 | `AGENT_GATEWAY_LEGACY_TOOLS` | `true` |

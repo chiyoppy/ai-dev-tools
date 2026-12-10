@@ -16,7 +16,7 @@
 #                        already registered, or ~/Projects
 #   --no-hook            do not install (and remove, if installed) the hook that refuses
 #                        direct `codex exec` / `agy -p` from Claude Code
-#   --agy-write on|off   let Antigravity agents edit files in a worktree. Default: leave as is
+#   --agy-write on|off   let Antigravity agents edit files in a worktree. Allowed unless turned off
 #                        (off on a new install). See agent-gateway-mcp/README.md before turning it on.
 #   --skip-build         use the existing agent-gateway-mcp/dist as it is
 #
@@ -120,7 +120,8 @@ plan=$("$node" "$gateway/scripts/mcp-entry.mjs" "${plan_args[@]}")
 note "reads:            $(field entry env AGENT_GATEWAY_ALLOWED_ROOTS)"
 note "worktree writes:  $(field entry env AGENT_GATEWAY_WORKTREE_REPOS)"
 note "at once per agent: $(field entry env AGENT_GATEWAY_MAX_CONCURRENCY)"
-note "agy may write:    $([ "$(field entry env AGY_WORKSPACE_WRITE)" = 1 ] && echo yes || echo no)"
+case $(field entry env AGY_WORKSPACE_WRITE) in 0|false|no|off) agy_may_write=no ;; *) agy_may_write=yes ;; esac
+note "agy may write:    $agy_may_write"
 if [ "$(field changed)" = false ]; then
   note "already registered with these settings; nothing to change"
 elif [ "$dry_run" -eq 1 ]; then

@@ -45,7 +45,7 @@ export function planEntry(previous, { repo, node, projectsRoot, codex, agy, agyW
   set("CODEX_BIN", codex, undefined);
   set("AGY_BIN", agy, undefined);
   if (agyWrite === "on") env.AGY_WORKSPACE_WRITE = "1";
-  if (agyWrite === "off") delete env.AGY_WORKSPACE_WRITE;
+  if (agyWrite === "off") env.AGY_WORKSPACE_WRITE = "0";
   // Keep the Node.js the registration already uses, if it is still there.
   const command = typeof previous?.command === "string" && path.isAbsolute(previous.command) && existsSync(previous.command) ? previous.command : node;
   const entry = { type: "stdio", command, args: [path.join(repo, NAME, "dist", "index.js")], env };
