@@ -27,6 +27,14 @@ Claude Code や Claude Desktop から Codex と Antigravity に作業を依頼�
 
 `antigravity-opus` は Antigravity のサブスクリプション枠（`agy usage` の「Claude and GPT models」）で Claude Opus 5.5 を動かし、Claude 側の使用量を使わずに作業を委譲するためのプロファイルです。`review` と `cross_check` には参加しません。agy のモデル ID は effort の接尾辞を持ち、`--effort` と食い違うと agy が実行を拒否するため、起動時に `AGY_OPUS_MODEL` と `AGY_OPUS_EFFORT` の整合性を確認します。`status` は `agy models` にそのモデルがあるかも確認します。
 
+### 呼び出しごとのモデル指定
+
+表のモデルは既定値で、呼び出しごとに差し替えられます。`delegate` は `model`（と `effort`）、`review` と `cross_check` は `models`（例：`{"codex":"gpt-6.2-sol","antigravity":"gemini-4-neon-high"}`）で指定します。エージェント ID は「どの CLI とどの契約で動かすか」、`model` は「どのモデルか」です。
+
+- Antigravity のエージェントは、`agy models` に出るモデルならどれでも指定できます（Google の契約で使える Gemini と Claude）。一覧は `status` の各エージェントの `models` に出ます。一覧にないモデルは、実行前に候補を添えて断ります。ID の接尾辞（`-low`、`-medium`、`-high`）が effort を決めるので、食い違う `effort` はエラーにします。
+- Codex は一覧を出せないため、`models` は `null` です。ChatGPT の契約で使えるモデル名をそのまま渡します。
+- 同時実行数とロックはエージェント単位のままで、モデルを変えても変わりません。
+
 レビューとクロスチェックの既定は両方です。委譲の既定は Codex の `read-only` です。1つのエージェントは `AGENT_GATEWAY_MAX_CONCURRENCY` 件（既定 2）まで同時に実行し、超えた依頼は到着順に待ちます。上限はこのマシンのすべてのゲートウェイプロセスで共有し、`AGENT_GATEWAY_LOCK_DIR` のロックで調整します。`CODEX_MAX_CONCURRENCY` と `AGY_MAX_CONCURRENCY` でエージェント別に変えられます。同じチェックアウトへの書き込み委譲は、エージェントや同時実行数にかかわらず常に1件ずつです。待ち時間はエージェントの実行タイムアウトに含めません。MCPクライアントがキャンセルを通知すると、待機中の依頼は破棄し、実行中のCLIは終了します。書き込み委譲はロックを取得できなければ再試行可能なエラーを返し、読み取り専用の依頼はロックなしで続行できます。ロックに記録されたプロセスが終了済みなら回復します。使用量は CodexBar で確認してください。
 
 ### 認証と権限

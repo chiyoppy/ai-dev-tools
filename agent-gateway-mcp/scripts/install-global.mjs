@@ -13,6 +13,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 const RULE = "agent-gateway-routing.md";
+const MODELS = "agent-gateway-models.md";
 const HOOK = "deny-direct-agent-cli.mjs";
 
 function stamp() {
@@ -95,6 +96,12 @@ export async function installGlobal({ home = os.homedir(), repo, node = process.
   const claude = path.join(home, ".claude");
   const results = [];
   results.push(await place(path.join(claude, "rules", RULE), await fs.readFile(path.join(source, "rules", RULE), "utf8"), { dryRun, mode: 0o644 }));
+
+  // The seat table is the user's to edit: create it once, never replace it.
+  const modelsFile = path.join(claude, "rules", MODELS);
+  results.push(await readIfExists(modelsFile) === undefined
+    ? await place(modelsFile, await fs.readFile(path.join(source, "rules", MODELS), "utf8"), { dryRun, mode: 0o644 })
+    : { file: modelsFile, action: "unchanged" });
 
   const hookFile = path.join(claude, "hooks", HOOK);
   if (hook) {

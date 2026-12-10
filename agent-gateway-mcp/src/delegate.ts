@@ -12,6 +12,9 @@ export interface DelegateRequest {
   permission?: Permission;
   workspace?: string;
   timeoutSec?: number;
+  /** Model and effort for this task only. */
+  model?: string;
+  effort?: string;
 }
 
 export async function runDelegate(req: DelegateRequest, deps: Deps, signal?: AbortSignal, onState?: (state: TaskState) => void) {
@@ -62,21 +65,23 @@ export async function runDelegate(req: DelegateRequest, deps: Deps, signal?: Abo
     JSON.stringify(files.map((file) => ({ path: workspace ? path.relative(workspace, file.path) : file.path, content: file.content }))),
   ].join("\n"));
 
+  const choice = { ...(req.model ? { model: req.model } : {}), ...(req.effort ? { effort: req.effort } : {}) };
+  const model = req.model ?? agent.model;
   const started = Date.now();
   try {
     const timeoutMs = req.timeoutSec ? req.timeoutSec * 1000 : deps.config.defaultTimeoutMs;
     const outcome = await deps.registry.execute(agent, workspace
-      ? { kind: "delegate", permission: "workspace-write", workspace, deniedPaths: deps.deniedPaths, prompt, timeoutMs, signal }
-      : { kind: "delegate", permission: "read-only", prompt, timeoutMs, signal }, onState);
+      ? { kind: "delegate", permission: "workspace-write", workspace, deniedPaths: deps.deniedPaths, prompt, timeoutMs, signal, ...choice }
+      : { kind: "delegate", permission: "read-only", prompt, timeoutMs, signal, ...choice }, onState);
     if (!("response" in outcome)) throw new ReviewerError("The adapter did not return a delegation result.");
     return {
-      agent: agent.id, permission, model: agent.model, status: "ok", durationMs: Date.now() - started, response: outcome.response, error: null, skipped,
+      agent: agent.id, permission, model, status: "ok", durationMs: Date.now() - started, response: outcome.response, error: null, skipped,
       ...(workspace ? { workspace, changes: await workspaceChanges(workspace, deps.git) } : {}),
     };
   } catch (error) {
     const status = error instanceof ReviewerError ? error.kind : "error";
     return {
-      agent: agent.id, permission, model: agent.model, status, durationMs: Date.now() - started, response: null,
+      agent: agent.id, permission, model, status, durationMs: Date.now() - started, response: null,
       error: error instanceof Error ? error.message : String(error), skipped,
       // A task that failed or timed out may still have edited files.
       ...(workspace ? { workspace, changes: await workspaceChanges(workspace, deps.git) } : {}),

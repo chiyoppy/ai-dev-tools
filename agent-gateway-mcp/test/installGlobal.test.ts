@@ -29,6 +29,11 @@ describe("install-global", () => {
 
     await install();
     expect(await fs.readFile(path.join(home, ".claude", "rules", "agent-gateway-routing.md"), "utf8")).toContain("agent-gateway-mcp");
+    // The seat table is created once and then left to the user.
+    const seats = path.join(home, ".claude", "rules", "agent-gateway-models.md");
+    await fs.writeFile(seats, "mine\n");
+    expect((await install()).stdout).toContain(`unchanged: ${seats}`);
+    expect(await fs.readFile(seats, "utf8")).toBe("mine\n");
     const after = await settings();
     expect(after.model).toBe("opus");
     expect(after.hooks.PreToolUse).toHaveLength(2);

@@ -94,7 +94,24 @@ export class AgyAdapter extends CliAdapter implements AgentAdapter {
     this.effort = profile ? profile.effort : config.agyEffort;
   }
 
-  buildArgs(timeoutMs: number, schemaFile?: string, write?: { deniedPaths: readonly string[] }): string[] {
+  /**
+   * The model and effort for one task. agy model ids such as claude-opus-5-5-high carry their
+   * effort and agy refuses a run whose --effort differs, so the id's suffix wins.
+   */
+  resolve(model?: string, effort?: string): { model?: string; effort?: string } {
+    if (!model) return { model: this.model, effort: effort && !suffixOf(this.model) ? effort : this.effort };
+    const suffix = suffixOf(model);
+    if (suffix && effort && suffix !== effort) throw new ReviewerError(`Model ${model} has effort "${suffix}"; leave effort out or pass "${suffix}".`);
+    return { model, effort: suffix ?? effort ?? this.effort };
+  }
+
+  async models(workDir: string): Promise<string[]> {
+    const res = await this.run({ args: ["models"], cwd: workDir, timeoutMs: 15_000 });
+    if (res.timedOut || res.code !== 0) throw new ReviewerError("Antigravity model discovery failed. Open agy and verify Google sign-in.");
+    return res.stdout.split(/\s+/).filter((id) => MODEL_LINE.test(id));
+  }
+
+  buildArgs(timeoutMs: number, schemaFile?: string, write?: { deniedPaths: readonly string[] }, chosen: { model?: string; effort?: string } = { model: this.model, effort: this.effort }): string[] {
     // Let agy stop itself a little before we kill it, so it can report its status.
     const printTimeoutSec = Math.max(10, Math.floor(timeoutMs / 1000) - 5);
     const args = [
@@ -111,8 +128,8 @@ export class AgyAdapter extends CliAdapter implements AgentAdapter {
       `${printTimeoutSec}s`,
     ];
     if (schemaFile) args.push("--json-schema", schemaFile);
-    if (this.model) args.push("--model", this.model);
-    if (this.effort) args.push("--effort", this.effort);
+    if (chosen.model) args.push("--model", chosen.model);
+    if (chosen.effort) args.push("--effort", chosen.effort);
     if (this.config.agySandbox || (write && this.runsCommands)) args.push("--sandbox");
     return args;
   }
@@ -125,6 +142,12 @@ export class AgyAdapter extends CliAdapter implements AgentAdapter {
   async execute(ctx: AgentTask): Promise<AgentOutcome> {
     const write = ctx.permission === "workspace-write" ? { deniedPaths: ctx.deniedPaths } : undefined;
     if (write && !this.config.agyWorkspaceWrite) throw new ReviewerError("Antigravity write tasks are not enabled (AGY_WORKSPACE_WRITE).");
+    const chosen = this.resolve(ctx.model, ctx.effort);
+    if (ctx.model) {
+      // Fail with the list of what the plan offers, before agy fails with less to go on.
+      const offered = await this.models(ctx.workDir);
+      if (!offered.includes(ctx.model)) throw new ReviewerError(`Model ${ctx.model} is not in \`agy models\`. Offered: ${offered.join(", ") || "none"}.`);
+    }
     let schemaFile: string | undefined;
     if (ctx.kind === "review" && this.config.agyJsonSchema) {
       schemaFile = path.join(ctx.workDir, "review-output.schema.json");
@@ -132,7 +155,7 @@ export class AgyAdapter extends CliAdapter implements AgentAdapter {
     }
 
     const res = await this.run({
-      args: this.buildArgs(ctx.timeoutMs, schemaFile, write),
+      args: this.buildArgs(ctx.timeoutMs, schemaFile, write, chosen),
       // A write task works in the worktree itself; everything else runs in an empty scratch directory.
       cwd: ctx.permission === "workspace-write" ? ctx.workspace : ctx.workDir,
       stdin: AgyAdapter.stdinMessage(ctx.prompt),
@@ -199,6 +222,12 @@ export class AgyAdapter extends CliAdapter implements AgentAdapter {
       return { ok: false, authentication: "unavailable", detail: (e as Error).message };
     }
   }
+}
+
+const MODEL_LINE = /^[a-z0-9][a-z0-9._-]*-[a-z0-9._-]+$/;
+
+function suffixOf(model: string | undefined): string | undefined {
+  return model ? /-(low|medium|high|xhigh|max)$/.exec(model)?.[1] : undefined;
 }
 
 function authHint(text: string): string {

@@ -9,7 +9,15 @@ interface TaskContext {
   workDir: string;
   timeoutMs: number;
   signal?: AbortSignal;
+  /** Model and reasoning effort for this task only; the profile's own when absent. */
+  model?: string;
+  effort?: string;
 }
+
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type Effort = (typeof EFFORTS)[number];
+/** A model id is passed to the CLI as one argument; keep it to the characters model ids use. */
+export const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
 
 export type AgentTask = TaskContext & (
   | { kind: "review" | "delegate"; permission: "read-only" }
@@ -30,6 +38,8 @@ export interface AgentAdapter {
   runsCommands: boolean;
   execute(task: AgentTask): Promise<AgentOutcome>;
   status(workDir: string): Promise<AgentStatus>;
+  /** Model ids the CLI offers, when it can list them (Antigravity can, Codex cannot). */
+  models?(workDir: string): Promise<string[]>;
 }
 
 export abstract class CliAdapter {
