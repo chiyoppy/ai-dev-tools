@@ -42,9 +42,15 @@ if (!write && get("--mode") !== "plan") problems.push("not plan mode");
 if (get("--input-format") !== "stream-json" || get("--output-format") !== "stream-json") problems.push("not stream-json");
 if (args.includes("--disable-slash-commands")) problems.push("--disable-slash-commands turns plan mode off");
 if (args.includes("--dangerously-skip-permissions")) problems.push("permissions skipped");
-const deny = JSON.parse(get("--settings") ?? "{}").permissions?.deny ?? [];
+const settings = JSON.parse(get("--settings") ?? "{}");
+const deny = settings.permissions?.deny ?? [];
+const allow = settings.permissions?.allow ?? [];
+// A write task may run commands only inside the terminal sandbox, and never leave it.
+const commands = write && allow.includes("command(*)");
+if (allow.length && !commands) problems.push("unexpected allow rules");
+if (commands && !(args.includes("--sandbox") && settings.enableTerminalSandbox === true)) problems.push("commands allowed without the terminal sandbox");
 const required = write
-  ? ["command(*)", "mcp(*)", "read_url(*)", "execute_url(*)", `read_file(${process.env.HOME}/.ssh)`, `write_file(${process.env.HOME}/.ssh)`]
+  ? [commands ? "unsandboxed(*)" : "command(*)", "mcp(*)", "read_url(*)", "execute_url(*)", `read_file(${process.env.HOME}/.ssh)`, `write_file(${process.env.HOME}/.ssh)`]
   : ["read_file(*)", "write_file(*)", "command(*)", "mcp(*)"];
 for (const d of required) if (!deny.includes(d)) problems.push(`missing deny ${d}`);
 if (write && (deny.includes("write_file(*)") || deny.includes("read_file(*)"))) problems.push("write task cannot read or write files");
@@ -72,7 +78,8 @@ if (mode === "denied") {
 
 if (!isReview) {
   if (write) fs.writeFileSync(path.join(process.cwd(), "changed-by-agy.txt"), "delegated\n");
-  result({ status: "SUCCESS", response: `Delegated analysis by ${model}.` });
+  const told = stdin.includes("Shell commands are not available") ? "no commands" : "commands";
+  result({ status: "SUCCESS", response: write ? `Edited by ${model} (${commands ? "commands in sandbox" : "edits only"}; told: ${told}).` : `Delegated analysis by ${model}.` });
   process.exit(0);
 }
 const file = /FILE: (\S+)/.exec(stdin)?.[1] ?? "";

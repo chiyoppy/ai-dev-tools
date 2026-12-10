@@ -25,15 +25,22 @@ const SECRET_HOME_DIRS = [
 
 /**
  * Per-run settings for a write task (`--mode accept-edits` in a linked worktree): the agent may
- * read and edit files, so shell, MCP and URLs stay denied, and credential locations in the home
- * directory plus the configured denied paths are denied for reading and writing.
+ * read and edit files. MCP and URLs stay denied, and credential locations in the home directory
+ * plus the configured denied paths are denied for reading and writing.
+ *
+ * With `commands` the agent may also run shell commands (tests, builds), as Codex can. A headless
+ * run cannot ask, so commands are allowed by rule, and they run inside agy's terminal sandbox
+ * (`--sandbox`, on macOS a seatbelt profile): that sandbox, not the file rules above, is what
+ * limits what a command can touch. Commands that ask to leave the sandbox are denied.
  */
-export function writeSettings(home: string, deniedPaths: readonly string[]): string {
+export function writeSettings(home: string, deniedPaths: readonly string[], commands = false): string {
   const secret = [...SECRET_HOME_DIRS.map((entry) => path.join(home, entry)), ...deniedPaths];
   return JSON.stringify({
+    ...(commands ? { enableTerminalSandbox: true } : {}),
     permissions: {
+      ...(commands ? { allow: ["command(*)"] } : {}),
       deny: [
-        "command(*)", "mcp(*)", "read_url(*)", "execute_url(*)",
+        ...(commands ? ["unsandboxed(*)"] : ["command(*)"]), "mcp(*)", "read_url(*)", "execute_url(*)",
         ...secret.map((entry) => `read_file(${entry})`),
         ...secret.map((entry) => `write_file(${entry})`),
       ],
@@ -71,8 +78,8 @@ export function writeSettings(home: string, deniedPaths: readonly string[]): str
  */
 export class AgyAdapter extends CliAdapter implements AgentAdapter {
   readonly enforcesSchema = false;
-  /** Shell commands are denied in every mode. */
-  readonly runsCommands = false;
+  /** Write tasks run shell commands inside agy's terminal sandbox unless AGY_RUN_COMMANDS is off. */
+  readonly runsCommands: boolean;
   private readonly home: string;
 
   private readonly model?: string;
@@ -81,6 +88,7 @@ export class AgyAdapter extends CliAdapter implements AgentAdapter {
   /** model/effort default to the Gemini review profile (AGY_MODEL / AGY_EFFORT). */
   constructor(private readonly config: Config, env: NodeJS.ProcessEnv, profile?: { model?: string; effort?: string }) {
     super(config.agyBin, env);
+    this.runsCommands = config.agyRunCommands;
     this.home = env.HOME?.trim() || os.homedir();
     this.model = profile ? profile.model : config.agyModel;
     this.effort = profile ? profile.effort : config.agyEffort;
@@ -98,14 +106,14 @@ export class AgyAdapter extends CliAdapter implements AgentAdapter {
       "--mode",
       write ? "accept-edits" : "plan",
       "--settings",
-      write ? writeSettings(this.home, write.deniedPaths) : READ_ONLY_SETTINGS,
+      write ? writeSettings(this.home, write.deniedPaths, this.runsCommands) : READ_ONLY_SETTINGS,
       "--print-timeout",
       `${printTimeoutSec}s`,
     ];
     if (schemaFile) args.push("--json-schema", schemaFile);
     if (this.model) args.push("--model", this.model);
     if (this.effort) args.push("--effort", this.effort);
-    if (this.config.agySandbox) args.push("--sandbox");
+    if (this.config.agySandbox || (write && this.runsCommands)) args.push("--sandbox");
     return args;
   }
 

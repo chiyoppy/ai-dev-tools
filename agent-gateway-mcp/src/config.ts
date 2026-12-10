@@ -20,6 +20,8 @@ export interface Config {
   /** Antigravity profiles may edit files in a linked worktree (accept-edits mode). */
   agyWorkspaceWrite: boolean;
   agySandbox: boolean;
+  /** Whether an Antigravity write task may run shell commands in the worktree (inside agy's terminal sandbox). */
+  agyRunCommands: boolean;
   agyJsonSchema: boolean;
   legacyTools: boolean;
   /** Tasks one agent profile runs at once; the rest queue. */
@@ -107,6 +109,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     agyOpusEffort,
     agyWorkspaceWrite: enabled(env.AGY_WORKSPACE_WRITE, AGY_WORKSPACE_WRITE_DEFAULT),
     agySandbox: enabled(env.AGY_SANDBOX, false),
+    agyRunCommands: enabled(env.AGY_RUN_COMMANDS, true),
     agyJsonSchema: enabled(env.AGY_JSON_SCHEMA, true),
     legacyTools: enabled(env.AGENT_GATEWAY_LEGACY_TOOLS, true),
     maxConcurrency: {
