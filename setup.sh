@@ -76,9 +76,9 @@ need() { printf '   MISSING  %s\n            %s\n' "$1" "$2"; missing=1; }
 
 node=$(command -v node || true)
 if [ -z "$node" ]; then
-  need "Node.js 20.11 or later" "Install it (for example: brew install node), then run this again."
-elif ! "$node" -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>20||(a===20&&b>=11)?0:1)'; then
-  need "Node.js 20.11 or later (found $("$node" -v))" "Update Node.js, then run this again."
+  need "Node.js 22 or later" "Install it (for example: brew install node), then run this again."
+elif ! "$node" -e 'const [a,b]=process.versions.node.split(".").map(Number);process.exit(a>=22?0:1)'; then
+  need "Node.js 22 or later (found $("$node" -v))" "Update Node.js, then run this again."
 else
   note "node     $node ($("$node" -v))"
 fi

@@ -4,23 +4,35 @@ import os from "node:os";
 import path from "node:path";
 import { AgentLock } from "./agentLock.js";
 import { AgyAdapter } from "./adapters/agy.js";
+import { ApiAdapter, type ApiProvider } from "./adapters/api.js";
 import { CodexAdapter } from "./adapters/codex.js";
+import { anthropicProvider, geminiProvider, openaiProvider } from "./adapters/providers.js";
 import type { AgentAdapter, AgentTask, Permission } from "./adapters/types.js";
 import type { Config } from "./config.js";
-import type { ReviewerName } from "./schema.js";
+import { API_AGENT_IDS, type ApiAgentId, type LegacyReviewerName, type ReviewerName } from "./schema.js";
 
-/** Agents that take part in review and cross_check (one per reviewer slot). */
-export const REVIEW_AGENT_IDS = ["codex", "antigravity"] as const;
+/** The CLI agents that review by default. */
+export const DEFAULT_REVIEW_AGENT_IDS = ["codex", "antigravity"] as const;
+/** Agents that can take part in review and cross_check (one per reviewer slot). The API agents join only when asked. */
+export const REVIEW_AGENT_IDS = [...DEFAULT_REVIEW_AGENT_IDS, ...API_AGENT_IDS] as const;
 /** Every agent; antigravity-opus is for delegate only. */
 export const AGENT_IDS = [...REVIEW_AGENT_IDS, "antigravity-opus"] as const;
 export type AgentId = (typeof AGENT_IDS)[number];
 export type ReviewAgentId = (typeof REVIEW_AGENT_IDS)[number];
+export { API_AGENT_IDS, type ApiAgentId };
+
+/** Replaces the vendor client of an API agent (tests). */
+export type ApiProviders = Partial<Record<ApiAgentId, (apiKey: string) => ApiProvider>>;
 
 export interface AgentProfile {
   id: AgentId;
   /** Reviewer slot in review results; null for delegate-only profiles. */
   reviewer: ReviewerName | null;
-  provider: "openai" | "google";
+  provider: "openai" | "google" | "anthropic";
+  /** How the agent reaches its model: a CLI signed in to a plan, or a vendor API with an API key. */
+  backend: "cli" | "api";
+  /** An agent that is off until configured (an API key is set); its absence is not a setup failure. */
+  optional: boolean;
   model: string | null;
   effort: string | null;
   permissions: readonly Permission[];
@@ -37,31 +49,32 @@ const MAX_TASK_MS = 1_800_000;
 
 export class AgentRegistry {
   readonly profiles: readonly AgentProfile[];
-  readonly defaultReview: readonly ReviewAgentId[] = REVIEW_AGENT_IDS;
+  readonly defaultReview: readonly ReviewAgentId[] = DEFAULT_REVIEW_AGENT_IDS;
   readonly defaultDelegate: AgentId = "codex";
   /** Up to maxConcurrency tasks per agent at a time; later tasks wait (in this process and across processes). */
   private readonly lock: AgentLock;
   private readonly statusChecks = new Map<AgentId, ReturnType<AgentAdapter["status"]>>();
 
-  constructor(config: Config, env: NodeJS.ProcessEnv) {
+  constructor(config: Config, env: NodeJS.ProcessEnv, apiProviders: ApiProviders = {}) {
     this.lock = new AgentLock(config.lockDir);
     const agyPermissions: readonly Permission[] = config.agyWorkspaceWrite ? ["read-only", "workspace-write"] : ["read-only"];
     this.profiles = [
       {
-        id: "codex", reviewer: "codex", provider: "openai", model: config.codexModel, effort: config.codexEffort,
+        id: "codex", reviewer: "codex", provider: "openai", backend: "cli", optional: false, model: config.codexModel, effort: config.codexEffort,
         permissions: ["read-only", "workspace-write"], maxConcurrency: config.maxConcurrency.codex, adapter: new CodexAdapter(config, env),
       },
       {
-        id: "antigravity", reviewer: "gemini", provider: "google", model: config.agyModel ?? null, effort: config.agyEffort ?? null,
+        id: "antigravity", reviewer: "gemini", provider: "google", backend: "cli", optional: false, model: config.agyModel ?? null, effort: config.agyEffort ?? null,
         permissions: agyPermissions, maxConcurrency: config.maxConcurrency.agy, adapter: new AgyAdapter(config, env),
       },
       {
         // Claude Opus through the user's Google plan in agy, so delegated work does not use Claude's own limits.
-        id: "antigravity-opus", reviewer: null, provider: "google",
+        id: "antigravity-opus", reviewer: null, provider: "google", backend: "cli", optional: false,
         model: config.agyOpusModel ?? null, effort: config.agyOpusEffort ?? null,
         permissions: agyPermissions, maxConcurrency: config.maxConcurrency.agy,
         adapter: new AgyAdapter(config, env, { model: config.agyOpusModel, effort: config.agyOpusEffort }),
       },
+      ...apiProfiles(config, env, apiProviders),
     ];
   }
 
@@ -71,9 +84,10 @@ export class AgentRegistry {
     return profile;
   }
 
-  reviewAgents(agents?: ReviewAgentId[], reviewers?: ReviewerName[]): (AgentProfile & { reviewer: ReviewerName })[] {
+  reviewAgents(agents?: ReviewAgentId[], reviewers?: LegacyReviewerName[]): (AgentProfile & { reviewer: ReviewerName })[] {
     if (agents && reviewers) throw new Error("Supply either agents or reviewers.");
-    const ids: readonly AgentId[] = agents ?? reviewers?.map((name) => name === "gemini" ? "antigravity" : "codex") ?? this.defaultReview;
+    const legacy: Record<LegacyReviewerName, ReviewAgentId> = { codex: "codex", gemini: "antigravity" };
+    const ids: readonly AgentId[] = agents ?? reviewers?.map((name) => legacy[name as LegacyReviewerName] ?? name) ?? this.defaultReview;
     return this.profiles.filter((profile): profile is AgentProfile & { reviewer: ReviewerName } =>
       profile.reviewer !== null && ids.includes(profile.id));
   }
@@ -122,4 +136,22 @@ export class AgentRegistry {
       await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
     }
   }
+}
+
+/** The agents that call a vendor's API directly. Each runs only once its API key is set. */
+function apiProfiles(config: Config, env: NodeJS.ProcessEnv, overrides: ApiProviders): AgentProfile[] {
+  const specs = [
+    { id: "openai-api", provider: "openai", label: "OpenAI API", keyVars: ["OPENAI_API_KEY"], model: config.openaiApiModel, effort: config.openaiApiEffort, client: openaiProvider },
+    { id: "gemini-api", provider: "google", label: "Gemini API", keyVars: ["GEMINI_API_KEY", "GOOGLE_API_KEY"], model: config.geminiApiModel, effort: config.geminiApiEffort, client: geminiProvider },
+    { id: "claude-api", provider: "anthropic", label: "Claude API", keyVars: ["ANTHROPIC_API_KEY"], model: config.claudeApiModel, effort: config.claudeApiEffort, client: anthropicProvider },
+  ] as const;
+  return specs.map((spec) => ({
+    id: spec.id, reviewer: spec.id, provider: spec.provider, backend: "api", optional: true,
+    model: spec.model, effort: spec.effort ?? null,
+    permissions: ["read-only"], maxConcurrency: config.maxConcurrency.api,
+    adapter: new ApiAdapter({
+      label: spec.label, keyVars: spec.keyVars, model: spec.model, effort: spec.effort,
+      provider: overrides[spec.id] ?? spec.client,
+    }, env),
+  }));
 }
