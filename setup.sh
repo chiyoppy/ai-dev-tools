@@ -4,7 +4,7 @@
 #   2. builds agent-gateway-mcp
 #   3. registers it in Claude Code for your user (all projects), keeping settings you already have
 #   4. installs the routing rule and the hook into ~/.claude
-#   5. checks pstack
+#   5. checks pstack (optional)
 #   6. starts the registered server once and shows what it reports
 # Safe to run again: it changes only what differs, and backs up what it replaces.
 #
@@ -148,18 +148,18 @@ global_args=(--node "$node")
 "$node" "$gateway/scripts/install-global.mjs" "${global_args[@]}" | sed 's/^/   /'
 
 # ---------------------------------------------------------------- 5. pstack
-say "5/6 Checking pstack"
+say "5/6 Checking pstack (optional)"
 if grep -qs '"pstack@' "$HOME/.claude/plugins/installed_plugins.json" || ls -d "$HOME"/.claude/plugins/cache/*/pstack >/dev/null 2>&1; then
   note "pstack plugin is installed"
 else
-  note "pstack is not installed. In Claude Code, run:"
+  note "pstack is not installed. It is optional; everything else works without it. To add it, in Claude Code run:"
   note "  /plugin marketplace add cursor/plugins"
   note "  /plugin install pstack@cursor-plugins     (choose user scope)"
 fi
 if [ -f "$HOME/.claude/rules/pstack-models.md" ]; then
   note "pstack model roles are configured (~/.claude/rules/pstack-models.md)"
 else
-  note "pstack model roles are not configured yet. In Claude Code, run: /pstack:setup-pstack"
+  note "pstack model roles are not configured (only needed with pstack: /pstack:setup-pstack)"
 fi
 
 # ---------------------------------------------------------------- 6. check
