@@ -318,9 +318,11 @@ describe("worktree delegation", () => {
     const link = path.join(tmp, "codex-link");
     await fs.writeFile(real, '#!/bin/sh\nwhile [ "$1" != --output-last-message ]; do shift; done\nprintf %s "$0" > "$2"\n', { mode: 0o755 });
     await fs.symlink(real, link);
-    const client = await connect(env({ CODEX_BIN: link, AGENT_GATEWAY_WORKTREE_REPOS: root }));
-    const response = await client.callTool({ name: "delegate", arguments: { task: "Write.", permission: "workspace-write", workspace: worktree } });
-    expect(response.structuredContent).toMatchObject({ status: "ok", response: real });
+    for (const extra of [{ CODEX_BIN: link }, { CODEX_BIN: "codex-link", PATH: `${tmp}:${process.env.PATH}` }]) {
+      const client = await connect(env({ ...extra, AGENT_GATEWAY_WORKTREE_REPOS: root }));
+      const response = await client.callTool({ name: "delegate", arguments: { task: "Write.", permission: "workspace-write", workspace: worktree } });
+      expect(response.structuredContent).toMatchObject({ status: "ok", response: real });
+    }
   });
 
   it("refuses a main checkout, a plain directory, a subdirectory, a foreign repository and a disabled server", async () => {
@@ -416,7 +418,7 @@ describe("worktree delegation", () => {
   });
 });
 
-type ChatBody = { model: string; think: boolean; stream: boolean; format?: unknown; tools?: unknown; options: Record<string, number>; messages: { content: string }[] };
+type ChatBody = { model: string; think?: boolean; stream: boolean; format?: unknown; tools?: unknown; options: Record<string, number>; messages: { content: string }[] };
 
 /** A stand-in for Ollama. `answer` gets the request and returns the raw response body, or null to never answer. */
 async function ollama(answer: (body: ChatBody) => string | null = reply) {
@@ -474,7 +476,8 @@ describe("local model", () => {
     const alone = (await client.callTool({ name: "review", arguments: { paths: [file], agents: ["local"] } })).structuredContent as CrossReviewOutput;
     expect(alone.results.map(({ reviewer, status }) => [reviewer, status])).toEqual([["local", "ok"], ["codex", "skipped"], ["gemini", "skipped"]]);
     expect(alone.results[0]).toMatchObject({ model: "qwen3.8:27b", summary: "Local summary", verdict: "approve" });
-    expect(chats[0]).toMatchObject({ model: "qwen3.8:27b", think: true, stream: true, format: { title: "ReviewModelOutput" }, options: { num_ctx: 65_536 } });
+    expect(chats[0]).toMatchObject({ model: "qwen3.8:27b", truncate: false, stream: true, format: { title: "ReviewModelOutput" }, options: { num_ctx: 65_536 } });
+    expect(chats[0]).not.toHaveProperty("think");
     expect(chats[0]!.messages[0]!.content).toContain(`FILE: ${file}`);
     expect(JSON.stringify(chats)).not.toContain(secret);
 
@@ -503,7 +506,7 @@ describe("local model", () => {
   it("edits a worktree through Codex with Ollama as the provider", async () => {
     const { worktree } = await repository("wt-local");
     const { chats, env: local } = await ollama();
-    const client = await connect(env({ ...local, AGENT_GATEWAY_WORKTREE_REPOS: root }));
+    const client = await connect(env({ ...local, AGENT_GATEWAY_WORKTREE_REPOS: root, HTTP_PROXY: "http://proxy.invalid", https_proxy: "http://proxy.invalid" }));
     const response = await client.callTool({ name: "delegate", arguments: { task: "Write.", agent: "local", permission: "workspace-write", workspace: worktree } });
     expect(response.structuredContent).toMatchObject({
       agent: "local", model: "qwen3.8:27b", status: "ok", response: "Delegated result by qwen3.8:27b (medium).", changes: { files: ["?? changed.txt"] },

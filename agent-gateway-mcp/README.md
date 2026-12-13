@@ -135,7 +135,7 @@ claude mcp add agent-gateway-mcp --scope user \
 | `AGY_OPUS_MODEL` / `AGY_OPUS_EFFORT` | `claude-opus-5-5-high` / `high`。接尾辞と effort を揃えます |
 | `LOCAL_MODEL` / `LOCAL_EFFORT` | `qwen3.8:27b` / `medium` |
 | `LOCAL_BASE_URL` | `http://127.0.0.1:11434`。このマシンのアドレスのみ指定できます |
-| `LOCAL_CONTEXT_TOKENS` | 65,536（最小 32,768）。大きくすると長い入力を扱えますが、メモリの使用量が増えます |
+| `LOCAL_CONTEXT_TOKENS` | 65,536（最小 32,768）。大きくすると長い入力を扱えますが、メモリの使用量が増えます。書き込みの依頼では Codex 側の上限だけが変わるため、Ollama 側も `OLLAMA_CONTEXT_LENGTH` で同じ値以上にしてください |
 | `LOCAL_TIMEOUT_SEC` / `LOCAL_MAX_CONCURRENCY` | 1200 / 1 |
 | `AGY_WORKSPACE_WRITE` | `true`。Antigravity に worktree への書き込みを許可します。`0` を指定すると読み取り専用になります |
 | `AGY_RUN_COMMANDS` | `true`。Antigravity の書き込みタスクで、端末サンドボックス内のコマンド実行を許可します。`0` を指定すると編集のみになります |

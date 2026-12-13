@@ -59,9 +59,8 @@ export class CodexAdapter extends CliAdapter implements AgentAdapter {
       args.push("--output-schema", schemaFile);
     }
     // Codex starts itself again inside its sandbox, which refuses a symlink such as Homebrew's /opt/homebrew/bin/codex.
-    const bin = task.permission === "workspace-write" && path.isAbsolute(this.config.codexBin)
-      ? await fs.realpath(this.config.codexBin).catch(() => undefined) : undefined;
-    const res = await this.run({ bin, args: [...args, "-"], cwd: task.workDir, stdin: task.prompt, timeoutMs: task.timeoutMs, signal: task.signal });
+    const bin = task.permission === "workspace-write" ? await this.realBin() : undefined;
+    const res = await this.run({ bin, withoutProxy: this.local !== undefined, args: [...args, "-"], cwd: task.workDir, stdin: task.prompt, timeoutMs: task.timeoutMs, signal: task.signal });
     if (res.timedOut) {
       throw new ReviewerError(`${this.name} timed out after ${Math.round(task.timeoutMs / 1000)}s`, "timeout");
     }

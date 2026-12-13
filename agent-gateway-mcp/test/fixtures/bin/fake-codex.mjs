@@ -25,6 +25,7 @@ if (mode === "slow") {
   // Write tasks of the local agent: Codex is the harness and Ollama on this machine the model.
   const local = has('model_provider="agent_gateway_local"');
   if (local && !args.some((arg) => /^model_providers\.agent_gateway_local=.*base_url="http:\/\/127\.0\.0\.1:\d+\/v1"/.test(arg))) problems.push("local provider is not on this machine");
+  if (local && Object.keys(process.env).some((key) => /^https?_proxy$/i.test(key))) problems.push("a proxy could receive the local prompt");
   for (const arg of [
     ...(local ? ["analytics.enabled=false"] : ['forced_login_method="chatgpt"', 'model_provider="openai"']), 'approval_policy="never"',
     'web_search="disabled"', 'mcp_servers={}', "--ignore-user-config", "--ignore-rules",

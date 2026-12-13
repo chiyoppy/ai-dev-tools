@@ -46,7 +46,7 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
   const server = new McpServer({ name: "agent-gateway-mcp", version: VERSION });
   const agentsParam = z.array(z.enum(REVIEW_AGENT_IDS)).min(1).max(REVIEW_AGENT_IDS.length).optional()
     .describe("Which agents to ask. Default: codex and antigravity. local (a Qwen model in Ollama on this machine) runs only when named here; name it only when the user explicitly asks for the local model, and alone unless they also want the others.");
-  const modelParam = z.string().regex(MODEL_ID, "A model id: letters, digits, dot, colon, hyphen, underscore.");
+  const modelParam = z.string().regex(MODEL_ID, "A model id: letters, digits, dot, colon, slash, hyphen, underscore.");
   const modelsParam = z.object({ codex: modelParam.optional(), antigravity: modelParam.optional(), local: modelParam.optional() }).strict().optional()
     .describe('Model per agent for this call only, e.g. {"codex":"gpt-6.2-sol"}. Without it each agent uses the model status lists. For antigravity and local the id must be one status lists under models.');
   const result = (value: Record<string, unknown>) => {

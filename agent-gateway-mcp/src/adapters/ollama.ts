@@ -57,7 +57,11 @@ export class OllamaAdapter implements AgentAdapter {
     const { content, doneReason } = await this.chat({
       model,
       messages: [{ role: "user", content: task.prompt }],
-      think: !["none", "minimal", "low"].includes(effort),
+      // Left out otherwise: models that can think do so by default, and the others refuse think: true.
+      ...(["none", "minimal", "low"].includes(effort) ? { think: false } : {}),
+      // The size check above is an estimate; these make Ollama fail instead of dropping input.
+      truncate: false,
+      shift: false,
       options: { num_ctx: this.config.localContextTokens, num_predict: MAX_OUTPUT_TOKENS },
       ...(task.kind === "review" ? { format: MODEL_OUTPUT_JSON_SCHEMA } : {}),
     }, task);
