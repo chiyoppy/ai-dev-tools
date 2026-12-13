@@ -13,7 +13,7 @@ import { AGENT_IDS, AgentRegistry, REVIEW_AGENT_IDS } from "./registry.js";
 import { CrossReviewOutputShape, REVIEWERS } from "./schema.js";
 import { Redactor } from "./secrets.js";
 
-export const VERSION = "0.4.0";
+export const VERSION = "0.5.0";
 
 type ToolExtra = RequestHandlerExtra<ServerRequest, ServerNotification>;
 
@@ -45,10 +45,10 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
 
   const server = new McpServer({ name: "agent-gateway-mcp", version: VERSION });
   const agentsParam = z.array(z.enum(REVIEW_AGENT_IDS)).min(1).max(REVIEW_AGENT_IDS.length).optional()
-    .describe("Agent profiles. The defaults are listed by status.");
+    .describe("Which agents to ask. Default: codex and antigravity. local (a Qwen model in Ollama on this machine) runs only when named here; name it only when the user explicitly asks for the local model, and alone unless they also want the others.");
   const modelParam = z.string().regex(MODEL_ID, "A model id: letters, digits, dot, colon, hyphen, underscore.");
-  const modelsParam = z.object({ codex: modelParam.optional(), antigravity: modelParam.optional() }).strict().optional()
-    .describe('Model per agent for this call only, e.g. {"codex":"gpt-6.2-sol"}. Without it each agent uses the model status lists. For antigravity the id must be one status lists under models.');
+  const modelsParam = z.object({ codex: modelParam.optional(), antigravity: modelParam.optional(), local: modelParam.optional() }).strict().optional()
+    .describe('Model per agent for this call only, e.g. {"codex":"gpt-6.2-sol"}. Without it each agent uses the model status lists. For antigravity and local the id must be one status lists under models.');
   const result = (value: Record<string, unknown>) => {
     const safe = redactor.redactDeep(value);
     return { content: [{ type: "text" as const, text: JSON.stringify(safe, null, 2) }], structuredContent: safe };
@@ -64,14 +64,14 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
     .min(1)
     .max(REVIEWERS.length)
     .optional()
-    .describe('Which reviewers to ask. Default: both ["codex", "gemini"].');
+    .describe('Which reviewers to ask. Default: ["codex", "gemini"]. "local" only when the user asks for the local model.');
   const timeoutParam = z
     .number()
     .int()
     .min(10)
     .max(1800)
     .optional()
-    .describe("Per-reviewer timeout in seconds. Default from server config (300).");
+    .describe("Per-reviewer timeout in seconds. Default from server config (300; 1200 for local, which is much slower).");
   const pathsParam = z
     .array(z.string())
     .max(200)
@@ -123,7 +123,7 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
     {
       title: "Cross-review code with Codex and Gemini",
       description:
-        "Ask Codex (OpenAI) and Gemini (Google) to review the same code in parallel. Both run read-only and return findings in one shared schema (severity, file, line, title, message, suggestion), plus a comparison of where they agree and differ. If one reviewer fails or times out, the other's result is still returned and the failed one has status and error set.",
+        "Ask Codex (OpenAI) and Gemini (Google) to review the same code in parallel. Both run read-only and return findings in one shared schema (severity, file, line, title, message, suggestion), plus a comparison of where they agree and differ. If one reviewer fails or times out, the other's result is still returned and the failed one has status and error set. A model on this machine (agents: [\"local\"]) can review too, only when the user explicitly asks for the local model; the comparison covers Codex and Gemini only.",
       inputSchema: {
         paths: pathsParam,
         kind: z
@@ -208,11 +208,11 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
       inputSchema: {
         task: z.string().trim().min(1).max(50_000),
         agent: z.enum(AGENT_IDS).optional()
-          .describe('Which CLI and plan runs the task: codex (default, OpenAI), antigravity (Google plan, Gemini by default) or antigravity-opus (Google plan, Claude Opus by default).'),
+          .describe('Which CLI and plan runs the task: codex (default, OpenAI), antigravity (Google plan, Gemini by default), antigravity-opus (Google plan, Claude Opus by default) or local (Qwen in Ollama on this machine, no plan and no data sent out, slow). Use local only when the user explicitly asks for the local model.'),
         model: modelParam.optional()
-          .describe("Model for this task only, in place of the agent's default. For the antigravity agents it must be one of the ids status lists under models (any vendor the plan offers); for codex, a model the ChatGPT plan offers."),
+          .describe("Model for this task only, in place of the agent's default. For the antigravity agents and local it must be one of the ids status lists under models (for antigravity, any vendor the plan offers); for codex, a model the ChatGPT plan offers."),
         effort: z.enum(EFFORTS).optional()
-          .describe("Reasoning effort for this task only. Antigravity ids that end in -low, -medium or -high already fix it."),
+          .describe("Reasoning effort for this task only. Antigravity ids that end in -low, -medium or -high already fix it. For local, low turns thinking off."),
         permission: z.enum(PERMISSIONS).optional(),
         workspace: z.string().max(4096).optional().describe("workspace-write only: absolute path of the worktree root to edit."),
         paths: pathsParam.optional(),
@@ -241,10 +241,11 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
     async () => {
       const checks = await Promise.allSettled(registry.profiles.map((profile) => registry.status(profile)));
       const offered = await Promise.allSettled(registry.profiles.map((profile) => registry.models(profile)));
-      const profiles = registry.profiles.map(({ adapter: _adapter, reviewer, ...profile }, index) => {
+      const profiles = registry.profiles.map(({ adapter: _adapter, reviewer, defaultTimeoutMs, ...profile }, index) => {
         const check = checks[index]!;
         return {
           ...profile,
+          defaultTimeoutSec: defaultTimeoutMs / 1000,
           reviewer,
           // What `model` may be for this agent; null when the CLI cannot list its models.
           models: offered[index]!.status === "fulfilled" ? (offered[index] as PromiseFulfilledResult<string[] | null>).value : null,

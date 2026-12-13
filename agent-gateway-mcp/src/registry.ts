@@ -5,12 +5,13 @@ import path from "node:path";
 import { AgentLock } from "./agentLock.js";
 import { AgyAdapter } from "./adapters/agy.js";
 import { CodexAdapter } from "./adapters/codex.js";
+import { OllamaAdapter } from "./adapters/ollama.js";
 import type { AgentAdapter, AgentTask, Permission } from "./adapters/types.js";
 import type { Config } from "./config.js";
 import type { ReviewerName } from "./schema.js";
 
-/** Agents that take part in review and cross_check (one per reviewer slot). */
-export const REVIEW_AGENT_IDS = ["codex", "antigravity"] as const;
+/** Agents that can take part in review and cross_check (one per reviewer slot). */
+export const REVIEW_AGENT_IDS = ["codex", "antigravity", "local"] as const;
 /** Every agent; antigravity-opus is for delegate only. */
 export const AGENT_IDS = [...REVIEW_AGENT_IDS, "antigravity-opus"] as const;
 export type AgentId = (typeof AGENT_IDS)[number];
@@ -20,14 +21,20 @@ export interface AgentProfile {
   id: AgentId;
   /** Reviewer slot in review results; null for delegate-only profiles. */
   reviewer: ReviewerName | null;
-  provider: "openai" | "google";
+  provider: "openai" | "google" | "ollama";
   model: string | null;
   effort: string | null;
   permissions: readonly Permission[];
   /** Tasks this profile runs at once; the rest queue. */
   maxConcurrency: number;
+  /** Timeout when the caller names none. */
+  defaultTimeoutMs: number;
+  /** Runs only when the caller names it; setup does not count it as missing. */
+  optional: boolean;
   adapter: AgentAdapter;
 }
+
+const REVIEWER_AGENT: Record<ReviewerName, ReviewAgentId> = { codex: "codex", gemini: "antigravity", local: "local" };
 
 /** Where a task is: waiting for a free slot of its agent (or for its checkout), or running in the CLI. */
 export type TaskState = "queued" | "running";
@@ -37,7 +44,7 @@ const MAX_TASK_MS = 1_800_000;
 
 export class AgentRegistry {
   readonly profiles: readonly AgentProfile[];
-  readonly defaultReview: readonly ReviewAgentId[] = REVIEW_AGENT_IDS;
+  readonly defaultReview: readonly ReviewAgentId[] = ["codex", "antigravity"];
   readonly defaultDelegate: AgentId = "codex";
   /** Up to maxConcurrency tasks per agent at a time; later tasks wait (in this process and across processes). */
   private readonly lock: AgentLock;
@@ -46,21 +53,27 @@ export class AgentRegistry {
   constructor(config: Config, env: NodeJS.ProcessEnv) {
     this.lock = new AgentLock(config.lockDir);
     const agyPermissions: readonly Permission[] = config.agyWorkspaceWrite ? ["read-only", "workspace-write"] : ["read-only"];
+    const cloud = { defaultTimeoutMs: config.defaultTimeoutMs, optional: false };
     this.profiles = [
       {
         id: "codex", reviewer: "codex", provider: "openai", model: config.codexModel, effort: config.codexEffort,
-        permissions: ["read-only", "workspace-write"], maxConcurrency: config.maxConcurrency.codex, adapter: new CodexAdapter(config, env),
+        permissions: ["read-only", "workspace-write"], maxConcurrency: config.maxConcurrency.codex, ...cloud, adapter: new CodexAdapter(config, env),
       },
       {
         id: "antigravity", reviewer: "gemini", provider: "google", model: config.agyModel ?? null, effort: config.agyEffort ?? null,
-        permissions: agyPermissions, maxConcurrency: config.maxConcurrency.agy, adapter: new AgyAdapter(config, env),
+        permissions: agyPermissions, maxConcurrency: config.maxConcurrency.agy, ...cloud, adapter: new AgyAdapter(config, env),
       },
       {
         // Claude Opus through the user's Google plan in agy, so delegated work does not use Claude's own limits.
         id: "antigravity-opus", reviewer: null, provider: "google",
         model: config.agyOpusModel ?? null, effort: config.agyOpusEffort ?? null,
-        permissions: agyPermissions, maxConcurrency: config.maxConcurrency.agy,
+        permissions: agyPermissions, maxConcurrency: config.maxConcurrency.agy, ...cloud,
         adapter: new AgyAdapter(config, env, { model: config.agyOpusModel, effort: config.agyOpusEffort }),
+      },
+      {
+        id: "local", reviewer: "local", provider: "ollama", model: config.localModel, effort: config.localEffort,
+        permissions: ["read-only", "workspace-write"], maxConcurrency: config.maxConcurrency.local,
+        defaultTimeoutMs: config.localTimeoutMs, optional: true, adapter: new OllamaAdapter(config, env),
       },
     ];
   }
@@ -73,7 +86,7 @@ export class AgentRegistry {
 
   reviewAgents(agents?: ReviewAgentId[], reviewers?: ReviewerName[]): (AgentProfile & { reviewer: ReviewerName })[] {
     if (agents && reviewers) throw new Error("Supply either agents or reviewers.");
-    const ids: readonly AgentId[] = agents ?? reviewers?.map((name) => name === "gemini" ? "antigravity" : "codex") ?? this.defaultReview;
+    const ids: readonly AgentId[] = agents ?? reviewers?.map((name) => REVIEWER_AGENT[name]) ?? this.defaultReview;
     return this.profiles.filter((profile): profile is AgentProfile & { reviewer: ReviewerName } =>
       profile.reviewer !== null && ids.includes(profile.id));
   }

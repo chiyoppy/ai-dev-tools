@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -49,6 +51,8 @@ function env(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
     CODEX_BIN: path.join(bin, "fake-codex.mjs"),
     AGY_BIN: path.join(bin, "fake-agy.mjs"),
     AGENT_GATEWAY_LOCK_DIR: path.join(tmp, "locks"),
+    // Nothing listens here, so no test reaches an Ollama that happens to run on this machine.
+    LOCAL_BASE_URL: "http://127.0.0.1:9",
     ...extra,
   };
 }
@@ -152,6 +156,7 @@ describe("review gateway", () => {
         { id: "codex", effort: "medium", maxConcurrency: 2, permissions: ["read-only", "workspace-write"], connection: { authentication: "verified" } },
         { id: "antigravity", effort: "high", maxConcurrency: 2, permissions: ["read-only", "workspace-write"], connection: { authentication: "unverified" } },
         { id: "antigravity-opus", model: "claude-opus-5-5-high", effort: "high", connection: { ok: true } },
+        { id: "local", model: "qwen3.8:27b", optional: true, maxConcurrency: 1, connection: { ok: false, detail: expect.stringContaining("ollama serve") } },
       ],
     });
     expect(JSON.stringify(response)).not.toContain(secret);
@@ -307,6 +312,17 @@ describe("worktree delegation", () => {
     expect(status.structuredContent).toMatchObject({ worktreeRepos: [root] });
   });
 
+  it("starts Codex by its real path for a write, because its sandbox refuses a symlink", async () => {
+    const { worktree } = await repository("wt-symlink");
+    const real = path.join(tmp, "codex-real");
+    const link = path.join(tmp, "codex-link");
+    await fs.writeFile(real, '#!/bin/sh\nwhile [ "$1" != --output-last-message ]; do shift; done\nprintf %s "$0" > "$2"\n', { mode: 0o755 });
+    await fs.symlink(real, link);
+    const client = await connect(env({ CODEX_BIN: link, AGENT_GATEWAY_WORKTREE_REPOS: root }));
+    const response = await client.callTool({ name: "delegate", arguments: { task: "Write.", permission: "workspace-write", workspace: worktree } });
+    expect(response.structuredContent).toMatchObject({ status: "ok", response: real });
+  });
+
   it("refuses a main checkout, a plain directory, a subdirectory, a foreign repository and a disabled server", async () => {
     const { repo, worktree } = await repository("wt-refuse");
     await fs.mkdir(path.join(worktree, "sub"));
@@ -372,7 +388,7 @@ describe("worktree delegation", () => {
     expect((await client.callTool({ name: "review", arguments: { paths: [file], models: { "antigravity-opus": "x" } } })).isError).toBe(true);
 
     const status = (await client.callTool({ name: "status", arguments: {} })).structuredContent as { agents: { id: string; models: string[] | null }[] };
-    expect(status.agents.map(({ id, models }) => [id, models?.length ?? null])).toEqual([["codex", null], ["antigravity", 5], ["antigravity-opus", 5]]);
+    expect(status.agents.map(({ id, models }) => [id, models?.length ?? null])).toEqual([["codex", null], ["antigravity", 5], ["antigravity-opus", 5], ["local", null]]);
   });
 
   it("keeps one writer per worktree even when the agent has a free slot", async () => {
@@ -397,6 +413,123 @@ describe("worktree delegation", () => {
       release();
       await other;
     }
+  });
+});
+
+type ChatBody = { model: string; think: boolean; stream: boolean; format?: unknown; tools?: unknown; options: Record<string, number>; messages: { content: string }[] };
+
+/** A stand-in for Ollama. `answer` gets the request and returns the raw response body, or null to never answer. */
+async function ollama(answer: (body: ChatBody) => string | null = reply) {
+  const chats: ChatBody[] = [];
+  const aborted: Promise<void>[] = [];
+  const server = http.createServer((request, response) => {
+    if (request.url === "/api/tags") {
+      response.end(JSON.stringify({ models: [{ name: "qwen3.8:27b" }, { name: "qwen3.6:35b" }, { name: "big:cloud", remote_host: "https://ollama.com" }] }));
+      return;
+    }
+    let text = "";
+    request.on("data", (chunk) => { text += chunk; });
+    request.on("end", () => {
+      const body = JSON.parse(text) as ChatBody;
+      chats.push(body);
+      const out = answer(body);
+      if (out === null) aborted.push(new Promise((resolve) => response.on("close", resolve)));
+      else response.end(out);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  servers.push(server);
+  return { chats, aborted, env: { LOCAL_BASE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}` } };
+}
+
+const servers: http.Server[] = [];
+afterAll(() => servers.forEach((server) => { server.closeAllConnections(); server.close(); }));
+
+function stream(content: string, doneReason = "stop"): string {
+  const half = Math.ceil(content.length / 2);
+  return [
+    { message: { content: "", thinking: "hmm" }, done: false }, { message: { content: content.slice(0, half) }, done: false },
+    { message: { content: content.slice(half) }, done: false }, { message: { content: "" }, done: true, done_reason: doneReason },
+  ].map((event) => JSON.stringify(event)).join("\n") + "\n";
+}
+
+function reply(body: ChatBody): string {
+  return stream(body.format ? JSON.stringify({ summary: "Local summary", verdict: "approve", findings: [] }) : `Local answer by ${body.model}.`);
+}
+
+describe("local model", () => {
+  it("is never asked unless the caller names it", async () => {
+    const { chats, env: local } = await ollama();
+    const client = await connect(env(local));
+    const review = (await client.callTool({ name: "review", arguments: { paths: [file] } })).structuredContent as CrossReviewOutput;
+    expect(review.results.map((item) => item.reviewer)).toEqual(["codex", "gemini"]);
+    await client.callTool({ name: "cross_check", arguments: { claim: "Fine." } });
+    expect((await client.callTool({ name: "delegate", arguments: { task: "Summarize." } })).structuredContent).toMatchObject({ agent: "codex" });
+    expect(chats).toEqual([]);
+  });
+
+  it("reviews with the shared schema, alone or next to the other agents", async () => {
+    const { chats, env: local } = await ollama();
+    const client = await connect(env(local));
+    const alone = (await client.callTool({ name: "review", arguments: { paths: [file], agents: ["local"] } })).structuredContent as CrossReviewOutput;
+    expect(alone.results.map(({ reviewer, status }) => [reviewer, status])).toEqual([["local", "ok"], ["codex", "skipped"], ["gemini", "skipped"]]);
+    expect(alone.results[0]).toMatchObject({ model: "qwen3.8:27b", summary: "Local summary", verdict: "approve" });
+    expect(chats[0]).toMatchObject({ model: "qwen3.8:27b", think: true, stream: true, format: { title: "ReviewModelOutput" }, options: { num_ctx: 65_536 } });
+    expect(chats[0]!.messages[0]!.content).toContain(`FILE: ${file}`);
+    expect(JSON.stringify(chats)).not.toContain(secret);
+
+    const all = (await client.callTool({ name: "cross_check", arguments: { claim: "Fine.", agents: ["codex", "antigravity", "local"] } })).structuredContent as CrossReviewOutput;
+    expect(all.results.map(({ reviewer, status }) => [reviewer, status])).toEqual([["codex", "ok"], ["gemini", "ok"], ["local", "ok"]]);
+    expect(all.comparison).not.toBeNull();
+    const legacy = (await client.callTool({ name: "review", arguments: { paths: [file], reviewers: ["local"] } })).structuredContent as CrossReviewOutput;
+    expect(legacy.results[0]).toMatchObject({ reviewer: "local", status: "ok" });
+  });
+
+  it("runs a delegated task without tools, on the model and effort the caller names", async () => {
+    const { chats, env: local } = await ollama();
+    const client = await connect(env(local));
+    const ask = async (extra: Record<string, unknown> = {}) =>
+      (await client.callTool({ name: "delegate", arguments: { task: "Summarize.", paths: [file], agent: "local", ...extra } })).structuredContent;
+    expect(await ask()).toMatchObject({ agent: "local", permission: "read-only", status: "ok", response: "Local answer by qwen3.8:27b." });
+    expect(chats[0]!.format ?? chats[0]!.tools).toBeUndefined();
+    expect(await ask({ model: "qwen3.6:35b", effort: "low" })).toMatchObject({ model: "qwen3.6:35b", status: "ok" });
+    expect(chats[1]).toMatchObject({ model: "qwen3.6:35b", think: false });
+    for (const model of ["missing:1b", "big:cloud"]) {
+      expect(await ask({ model })).toMatchObject({ status: "error", error: expect.stringContaining("Installed: qwen3.8:27b, qwen3.6:35b") });
+    }
+    expect(chats).toHaveLength(2);
+  });
+
+  it("edits a worktree through Codex with Ollama as the provider", async () => {
+    const { worktree } = await repository("wt-local");
+    const { chats, env: local } = await ollama();
+    const client = await connect(env({ ...local, AGENT_GATEWAY_WORKTREE_REPOS: root }));
+    const response = await client.callTool({ name: "delegate", arguments: { task: "Write.", agent: "local", permission: "workspace-write", workspace: worktree } });
+    expect(response.structuredContent).toMatchObject({
+      agent: "local", model: "qwen3.8:27b", status: "ok", response: "Delegated result by qwen3.8:27b (medium).", changes: { files: ["?? changed.txt"] },
+    });
+    expect(chats).toEqual([]);
+  });
+
+  it("reports an answer that failed, was cut off or did not fit instead of returning it", async () => {
+    const ask = async (answer: (body: ChatBody) => string | null, extra: NodeJS.ProcessEnv = {}, task = "Summarize.") => {
+      const client = await connect(env({ ...(await ollama(answer)).env, ...extra }));
+      return (await client.callTool({ name: "delegate", arguments: { task, agent: "local" } })).structuredContent;
+    };
+    expect(await ask(() => '{"error":"out of memory"}\n')).toMatchObject({ status: "error", error: "Ollama failed: out of memory" });
+    expect(await ask(() => stream("half", "length"))).toMatchObject({ status: "error", error: expect.stringContaining("output limit") });
+    expect(await ask(() => '{"message":{"content":"half"},"done":false}\n')).toMatchObject({ status: "error", error: expect.stringContaining("before the answer was complete") });
+    expect(await ask(() => stream(""))).toMatchObject({ status: "error", error: expect.stringContaining("empty response") });
+    expect(await ask(reply, { LOCAL_CONTEXT_TOKENS: "32768" }, "x".repeat(49_900))).toMatchObject({ status: "error", error: expect.stringContaining("Pass fewer files") });
+  });
+
+  it("times out, and drops the request so that Ollama stops generating", async () => {
+    const { aborted, env: local } = await ollama(() => null);
+    const options = env({ ...local, LOCAL_TIMEOUT_SEC: "1" });
+    const { deps } = await createServer({ config: loadConfig(options), env: options });
+    const out = await runCrossReview({ mode: "review", paths: [file], agents: ["local"] }, deps);
+    expect(out.results[0]).toMatchObject({ reviewer: "local", status: "timeout" });
+    await aborted[0];
   });
 });
 

@@ -23,9 +23,16 @@ export interface Config {
   /** Whether an Antigravity write task may run shell commands in the worktree (inside agy's terminal sandbox). */
   agyRunCommands: boolean;
   agyJsonSchema: boolean;
+  /** Ollama on this machine, without a trailing slash. */
+  localBaseUrl: string;
+  localModel: string;
+  localEffort: string;
+  /** Context window asked of Ollama; bounds the prompt and the memory the model uses. */
+  localContextTokens: number;
+  localTimeoutMs: number;
   legacyTools: boolean;
   /** Tasks one agent profile runs at once; the rest queue. */
-  maxConcurrency: { codex: number; agy: number };
+  maxConcurrency: { codex: number; agy: number; local: number };
   /** Directory for the per-agent cross-process locks. */
   lockDir: string;
   defaultTimeoutMs: number;
@@ -67,6 +74,16 @@ function effort(value: string | undefined, name: string, fallback: string): stri
     throw new Error(`${name} has an unsupported reasoning effort`);
   }
   return result;
+}
+
+/** The local agent promises that files stay on this machine, so only a loopback address will do. */
+function loopbackUrl(value: string | undefined): string {
+  const raw = value?.trim() || "http://127.0.0.1:11434";
+  const url = URL.canParse(raw) ? new URL(raw) : undefined;
+  if (url?.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) {
+    throw new Error("LOCAL_BASE_URL must be an http address on this machine, such as http://127.0.0.1:11434");
+  }
+  return url.origin;
 }
 
 /**
@@ -111,10 +128,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     agySandbox: enabled(env.AGY_SANDBOX, false),
     agyRunCommands: enabled(env.AGY_RUN_COMMANDS, true),
     agyJsonSchema: enabled(env.AGY_JSON_SCHEMA, true),
+    localBaseUrl: loopbackUrl(env.LOCAL_BASE_URL),
+    localModel: env.LOCAL_MODEL?.trim() || "qwen3.8:27b",
+    localEffort: effort(env.LOCAL_EFFORT, "LOCAL_EFFORT", "medium"),
+    localContextTokens: Math.max(32_768, positiveInt(env.LOCAL_CONTEXT_TOKENS, "LOCAL_CONTEXT_TOKENS", 65_536)),
+    localTimeoutMs: Math.min(1800, positiveInt(env.LOCAL_TIMEOUT_SEC, "LOCAL_TIMEOUT_SEC", 1200)) * 1000,
     legacyTools: enabled(env.AGENT_GATEWAY_LEGACY_TOOLS, true),
     maxConcurrency: {
       codex: concurrency("CODEX_MAX_CONCURRENCY", maxConcurrency),
       agy: concurrency("AGY_MAX_CONCURRENCY", maxConcurrency),
+      // One model fills most of the memory, so parallel requests only slow each other down.
+      local: concurrency("LOCAL_MAX_CONCURRENCY", 1),
     },
     lockDir: env.AGENT_GATEWAY_LOCK_DIR?.trim()
       ? path.resolve(expandHome(env.AGENT_GATEWAY_LOCK_DIR.trim()))

@@ -8,6 +8,8 @@ Each seat is one of:
 - `codex [model] [effort]`: Codex CLI on your ChatGPT plan, through `delegate`, `review` or `cross_check` of `agent-gateway-mcp`.
 - `antigravity [model]`: Antigravity CLI on your Google plan, through the same tools. The model can be any id that the gateway's `status` lists under `models` for that agent (Gemini or Claude on the Google plan).
 
+- `local [model]`: a model in Ollama on this machine, through the same tools. It runs only when you ask for it in the conversation, so it has no row here by default.
+
 Without a model the agent's default from `status` is used.
 
 | Work | Seats |

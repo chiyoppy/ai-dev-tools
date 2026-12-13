@@ -45,10 +45,11 @@ export interface AgentAdapter {
 export abstract class CliAdapter {
   constructor(private readonly bin: string, private readonly parentEnv: NodeJS.ProcessEnv) {}
 
-  protected run(options: Omit<RunOptions, "bin" | "env">) {
+  /** `bin` starts the same CLI under another path, such as the file a symlink points to. */
+  protected run(options: Omit<RunOptions, "bin" | "env"> & { bin?: string }) {
     return runProcess({
       ...options,
-      bin: this.bin,
+      bin: options.bin ?? this.bin,
       env: withBinDirOnPath(baseChildEnv(this.parentEnv), this.bin),
     });
   }

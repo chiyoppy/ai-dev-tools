@@ -2,7 +2,7 @@ import { z } from "zod";
 
 export const SEVERITIES = ["critical", "high", "medium", "low", "info"] as const;
 export const VERDICTS = ["approve", "comment", "request_changes"] as const;
-export const REVIEWERS = ["codex", "gemini"] as const;
+export const REVIEWERS = ["codex", "gemini", "local"] as const;
 export type ReviewerName = (typeof REVIEWERS)[number];
 
 /**
@@ -56,7 +56,7 @@ export const ModelOutputSchema = z.object({
 });
 export type ModelOutput = z.infer<typeof ModelOutputSchema>;
 
-/** Normalized per-reviewer result returned to Claude. Same shape for both reviewers. */
+/** Normalized per-reviewer result returned to Claude. Same shape for every reviewer. */
 export const ReviewerResultSchema = z.object({
   reviewer: z.enum(REVIEWERS),
   status: z.enum(["ok", "error", "timeout", "skipped"]),

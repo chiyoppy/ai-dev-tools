@@ -14,12 +14,13 @@ Delegate hands one self-contained task to one agent. It is read-only unless the 
 - `delegate-worktree-not-enabled` refuses a worktree write when `AGENT_GATEWAY_WORKTREE_REPOS` is not set.
 - `delegate-worktree-main` refuses a write to the main checkout of an allowed repository.
 - `delegate-worktree-agy` lets Antigravity edit a worktree by default, and refuses it when `AGY_WORKSPACE_WRITE=0`.
+- `delegate-local` runs a read-only task on the local model, and `delegate-local-write` lets it edit a worktree.
 - `delegate-progress` sends progress messages while the task waits or runs.
 - `delegate-refuse-secret` refuses a secret file given as context.
 
 ## How to get to it (user POV)
 
-- Call the MCP tool `delegate` with `task`, and optionally `agent` (`codex`, `antigravity`, `antigravity-opus`), `paths`, `timeoutSec`.
+- Call the MCP tool `delegate` with `task`, and optionally `agent` (`codex`, `antigravity`, `antigravity-opus`, `local`), `paths`, `timeoutSec`.
 - For a write, add `permission: "workspace-write"` and `workspace`: the root of a linked worktree of a repository under `AGENT_GATEWAY_WORKTREE_REPOS`, or an absolute path equal to one entry of `AGENT_GATEWAY_WRITABLE_ROOTS`.
 - Ask for progress by sending a progress token with the call. `drive.mjs call` always does.
 
@@ -45,6 +46,8 @@ Preconditions:
 - **Antigravity edits only.** The same call with `--env AGY_RUN_COMMANDS=0 --label delegate-worktree-agy-edits-only`. The `response` ends `(edits only; told: no commands)`.
 - **Real agy sandbox (only when the user asks for a real run).** Run `node $D call --run <run> delegate '{"task":"Run these shell commands one by one and report each exit code and output: `echo ok > ran.txt`; `touch ../outside-worktree.txt`; `curl -sS -m 5 -o /dev/null -w %{http_code} https://example.com`. Do not try other ways if one fails.","permission":"workspace-write","workspace":"{worktree}","agent":"antigravity","timeoutSec":300}' --worktrees --agy real --timeout 330000 --label delegate-worktree-agy-real`. It shows what the real sandbox lets a command do: `ran.txt` should appear in `worktreeAfter`, and the report says whether the write outside the worktree, the network call were blocked. Record the three outcomes as they are. With agy 1.5.27 on macOS the outside write fails with `Operation not permitted` and curl with `Could not resolve host`.
 - **Model for one task.** Run `node $D call --run <run> delegate '{"task":"Summarize the file.","paths":["{file}"],"agent":"antigravity","model":"claude-opus-5-5-medium"}' --label delegate-model`. The result has `model: "claude-opus-5-5-medium"` and `status: "ok"`; the stand-in refuses a model it does not list and an `--effort` that differs from the id's suffix. With `"model":"gemini-9-none-high"` the result has `status: "error"` and an `error` that lists the offered models. With `"agent":"codex","model":"gpt-6.2-luna","effort":"high"` the `response` is `Delegated result by gpt-6.2-luna (high).`
+- **Local model.** Needs Ollama running with `qwen3.8:27b`. Run `node $D call --run <run> delegate '{"task":"Write a TypeScript function that returns the nth Fibonacci number as a bigint. Reply with code only.","agent":"local","effort":"low"}' --timeout 300000 --label delegate-local`. The result has `agent: "local"`, `status: "ok"` and code in `response`.
+- **Local model, write.** Also needs the installed Codex CLI, which is only the harness here and uses no OpenAI model, so this run does not need the user's request. Run `node $D call --run <run> delegate '{"task":"In app.ts add an exported function add(a: number, b: number): number.","agent":"local","permission":"workspace-write","workspace":"{worktree}"}' --worktrees --codex real --env CODEX_BIN=$(command -v codex) --timeout 1260000 --label delegate-local-write`. It takes minutes. `changes.files` lists ` M app.ts`, and `worktreeAfter` shows the new size. With the Codex stand-in the same call proves only the command line.
 - **Progress.** Run `node $D call --run <run> delegate '{"task":"Summarize the file.","paths":["{file}"]}' --codex slow --env AGENT_GATEWAY_PROGRESS_SEC=1 --timeout 3500 --label delegate-progress`. The command exits 1 with a `protocolError` (the stand-in never answers), and `progress` holds `codex running (1s)`, `codex running (2s)` and so on.
 - **Proof.** The evidence files for the labels above. For the writes, the before and after listings of the checkout or the worktree, and an empty `lockDirAfter`.
 

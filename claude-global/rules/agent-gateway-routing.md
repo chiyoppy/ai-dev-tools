@@ -1,8 +1,18 @@
 # Other-vendor models go through Agent Gateway MCP
 
-This machine has the `agent-gateway-mcp` MCP server. It runs Codex (OpenAI) and Antigravity (`agy`: Gemini, and Claude Opus on the Google plan) with fixed permissions, a path allowlist and secret filtering. Its tools are `review`, `cross_check`, `delegate` and `status`.
+This machine has the `agent-gateway-mcp` MCP server. It runs Codex (OpenAI), Antigravity (`agy`: Gemini, and Claude Opus on the Google plan) and a local model (Qwen in Ollama on this machine) with fixed permissions, a path allowlist and secret filtering. Its tools are `review`, `cross_check`, `delegate` and `status`.
 
 Never start `codex` or `agy` from Bash to get a review, a second opinion or delegated work. Use the gateway tools. A hook may refuse the direct command. Running `codex login`, `agy models` and other commands that do no model work is fine.
+
+## The local model runs only on request
+
+The agent `local` is a Qwen model that Ollama runs on this machine. Use it only when the user explicitly asks for the local model ("ローカルモデルで", "Qwen で", "local model"). Never pick it on your own, not as a fallback seat and not as an extra reviewer.
+
+- A review or a check of an analysis: `review` or `cross_check` with `agents: ["local"]`. Add `codex` or `antigravity` only if the user wants them too.
+- Anything else, coding included: `delegate` with `agent: "local"`. It is read-only unless you pass `permission: "workspace-write"` and a worktree, as for the other agents.
+- It is slow (minutes for a review, longer for an edit) and weaker than the other agents. Give it small, self-contained tasks, and check its work before you use it.
+- If `status` says Ollama is not running, tell the user to start it (`ollama serve`). Do not switch to another agent without saying so.
+- Its vendor is Alibaba. Work it made is reviewed by `codex` and `antigravity`. Its own review does not replace theirs unless the user says so.
 
 ## Which model runs split-off work
 
