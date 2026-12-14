@@ -65,8 +65,12 @@ export abstract class CliAdapter {
     const candidates = path.isAbsolute(this.bin) ? [this.bin]
       : (this.parentEnv.PATH ?? "").split(path.delimiter).filter(Boolean).map((dir) => path.join(dir, this.bin));
     for (const candidate of candidates) {
-      const real = await fs.realpath(candidate).catch(() => undefined);
-      if (real) return real;
+      try {
+        await fs.access(candidate, fs.constants.X_OK);
+        return await fs.realpath(candidate);
+      } catch {
+        // Not here, or not executable: try the next directory.
+      }
     }
     return undefined;
   }

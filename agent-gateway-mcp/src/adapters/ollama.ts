@@ -31,6 +31,8 @@ export class OllamaAdapter implements AgentAdapter {
   readonly enforcesSchema = true;
   readonly runsCommands = true;
   private readonly writer: CodexAdapter;
+  /** Its own agent: the global one can be told to use a proxy (NODE_USE_ENV_PROXY), which would then see the prompt. */
+  private readonly agent = new http.Agent();
 
   constructor(private readonly config: Config, env: NodeJS.ProcessEnv) {
     this.writer = new CodexAdapter(config, env, {
@@ -134,7 +136,7 @@ export class OllamaAdapter implements AgentAdapter {
    */
   private request(method: string, path: string, body: string | undefined, signal: AbortSignal, onChunk: (text: string) => void): Promise<void> {
     return new Promise((resolve, reject) => {
-      const request = http.request(`${this.config.localBaseUrl}${path}`, { method, signal, headers: body ? { "content-type": "application/json" } : {} }, (response) => {
+      const request = http.request(`${this.config.localBaseUrl}${path}`, { method, signal, agent: this.agent, headers: body ? { "content-type": "application/json" } : {} }, (response) => {
         response.setEncoding("utf8");
         const failed = response.statusCode !== 200;
         let errorBody = "";
