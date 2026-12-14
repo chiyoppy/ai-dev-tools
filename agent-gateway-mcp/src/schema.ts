@@ -8,7 +8,7 @@ export type LegacyReviewerName = (typeof REVIEWERS)[number];
 /** Agents that call a vendor's API with an API key; each is its own reviewer slot. */
 export const API_AGENT_IDS = ["openai-api", "gemini-api", "claude-api"] as const;
 export type ApiAgentId = (typeof API_AGENT_IDS)[number];
-export const REVIEWER_NAMES = [...REVIEWERS, ...API_AGENT_IDS] as const;
+export const REVIEWER_NAMES = [...REVIEWERS, ...API_AGENT_IDS, "local"] as const;
 export type ReviewerName = (typeof REVIEWER_NAMES)[number];
 
 /**

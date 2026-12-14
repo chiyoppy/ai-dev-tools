@@ -7,7 +7,7 @@ Claude Code（Opus 5.5）        判断と統合
    │   ← ルール1枚で、任せる作業ごとのモデルを決め、他社モデルはゲートウェイに回す
 Agent Gateway MCP              他社エージェントの実行、権限の制御、結果の正規化
    │                           review / cross_check / delegate / status
-Codex CLI ・ Antigravity CLI
+Codex CLI ・ Antigravity CLI ・ Ollama（ローカルモデル、指定したときだけ）
 ```
 
 各プロジェクトのリポジトリに配置するのは、そのアプリの動かし方と検証手順をまとめた verify スキルだけです。それ以外はすべて、このリポジトリからマシンに導入します。
@@ -70,6 +70,8 @@ Codex CLI ・ Antigravity CLI
 **API キーで別のモデルにも聞きたいとき。** API キーを設定しておけば、「Claude API にもレビューさせて」「この調査を OpenAI API に任せて」のように依頼できます（読み取り専用）。レビュアーが増えると、どの指摘を何者が共通して挙げたかが `consensus` にまとまります。
 
 **作業を任せる先のモデルを切り替えたいとき。** その場限りであれば、「これは agy の Gemini に委譲して」「Codex のモデルは gpt-6.2-sol で」のように指定します。普段の割り当てを変更したい場合は、`~/.claude/rules/agent-gateway-models.md` を編集してください。このファイルは、Claude が他へ任せる作業（実装の委譲、レビュー、調査、複数案の作成と採点、並列作業など）ごとに使用するモデルを1行ずつ並べた表です。席は `claude opus high`（Claude のサブエージェント）、`codex`、`antigravity claude-opus-5-5-high` のように記述します。`setup.sh` は初回のみこのファイルを作成し、以後は上書きしません。選択可能なモデルは「ゲートウェイの status を見せて」で確認できます。
+
+**ローカルモデルを使いたいとき。** 「この変更をローカルモデルでレビューして」「この関数はローカルモデルに書かせて」のように、ローカルモデルと明示して依頼します。このマシンの Ollama で動く Qwen 27B（`qwen3.8:27b`）が担当します。明示しない限り使われません。事前に `ollama serve` などで Ollama を起動しておいてください。詳細は [agent-gateway-mcp/README.md](agent-gateway-mcp/README.md) の「ローカルモデル」を参照してください。
 
 **状態を確認したいとき。** 「ゲートウェイの status を見せて」と依頼すると、各エージェントのモデル、サインイン状態、同時実行数の上限、読み取り・書き込みの許可範囲を確認できます。
 

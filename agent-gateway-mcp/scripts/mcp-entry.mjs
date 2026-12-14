@@ -80,7 +80,7 @@ async function check(home) {
     ];
     let ok = status.allowedRoots.length > 0;
     for (const agent of status.agents) {
-      // An optional agent (an API backend without its key) being off is not a setup failure.
+      // An optional agent (an API backend without its key, the local model without Ollama) being off is not a setup failure.
       const off = agent.optional && agent.connection.authentication === "unavailable";
       if (!off) ok &&= agent.connection.ok;
       const state = agent.connection.ok ? "ok " : off ? "off " : "NOT READY ";

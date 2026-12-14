@@ -149,7 +149,7 @@ export async function runCrossReview(
 
   const active = deps.registry.reviewAgents(req.agents, req.reviewers);
   const wanted = new Set(active.map((profile) => profile.reviewer));
-  const timeoutMs = req.timeoutSec ? req.timeoutSec * 1000 : config.defaultTimeoutMs;
+  const timeoutMs = (profile: AgentProfile) => req.timeoutSec ? req.timeoutSec * 1000 : profile.defaultTimeoutMs;
   const input: PromptInput = { mode: req.mode, kind: req.kind, files, instructions: req.instructions, diff, claim: req.claim };
   const prompt = (profile: AgentProfile) => deps.redactor.redact(buildPrompt(input, { inlineSchema: !profile.adapter.enforcesSchema }));
 
@@ -159,7 +159,7 @@ export async function runCrossReview(
   const startedAt = Date.now();
   const finishedAt: number[] = [];
   const settled = await Promise.allSettled(
-    active.map((r, i) => runOne(r, prompt(r), timeoutMs, deps, signal, (state) => onState?.(r.id, state), req.models?.[r.id as ReviewAgentId]).finally(() => {
+    active.map((r, i) => runOne(r, prompt(r), timeoutMs(r), deps, signal, (state) => onState?.(r.id, state), req.models?.[r.id as ReviewAgentId]).finally(() => {
       finishedAt[i] = Date.now();
       onState?.(r.id, "done");
     })),

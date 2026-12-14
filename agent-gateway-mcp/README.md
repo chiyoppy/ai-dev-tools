@@ -1,6 +1,6 @@
 # Agent Gateway MCP
 
-Claude Code や Claude Desktop から Codex と Antigravity へ作業を依頼するためのローカル MCP サーバーです。API キーを設定すれば、OpenAI API、Gemini API、Claude API にも直接依頼できます。Node.js 22 以上と、`--ignore-user-config` およびカスタム権限プロファイルに対応した Codex CLI が必要です。Codex CLI 0.175.0 と Antigravity CLI 1.5.27 のフラグを前提としています。
+Claude Code や Claude Desktop から Codex と Antigravity へ作業を依頼するためのローカル MCP サーバーです。API キーを設定すれば、OpenAI API、Gemini API、Claude API にも直接依頼できます。このマシンの Ollama で動くローカルモデルも使えます。Node.js 22 以上と、`--ignore-user-config` およびカスタム権限プロファイルに対応した Codex CLI が必要です。Codex CLI 0.175.0 と Antigravity CLI 1.5.27 のフラグを前提としています。
 
 ## ツール
 
@@ -27,6 +27,7 @@ Claude Code や Claude Desktop から Codex と Antigravity へ作業を依頼�
 | `openai-api` | `gpt-6.3-astra` | `medium` | `read-only`（`OPENAI_API_KEY` があるときのみ） |
 | `gemini-api` | `gemini-4-neon` | `high` | `read-only`（`GEMINI_API_KEY` または `GOOGLE_API_KEY` があるときのみ） |
 | `claude-api` | `claude-opus-5-5` | `high` | `read-only`（`ANTHROPIC_API_KEY` があるときのみ） |
+| `local` | `qwen3.8:27b`（Ollama） | `medium` | `read-only`、`workspace-write`（明示的に指定したときのみ） |
 
 `antigravity-opus` は、Antigravity のサブスクリプション枠（`agy usage` の「Claude and GPT models」）で Claude Opus 5.5 を動かし、Claude 側の利用枠を消費せずに作業を委譲するためのプロファイルです。`review` と `cross_check` には参加しません。agy のモデル ID には effort の接尾辞が含まれており、`--effort` と一致しないと agy が実行を拒否するため、起動時に `AGY_OPUS_MODEL` と `AGY_OPUS_EFFORT` の整合性を検証します。また、`status` ではそのモデルが `agy models` に含まれているかも確認します。
 
@@ -42,11 +43,25 @@ CLI とサブスクリプションの代わりに、各社の公式 SDK（`opena
 - API キーはゲートウェイのプロセスにだけ渡り、Codex や agy の子プロセスには渡しません。値は結果とログからマスクされます。
 - キーは Claude Code の MCP 登録の `env` に書くか、ゲートウェイを起動するシェルの環境変数として渡します。登録に書くと `~/.claude.json` に平文で残る点に注意してください。
 
+### ローカルモデル（`local`）
+
+`local` は、このマシンの Ollama で動くモデルです。Codex や Antigravity と同じツールから同じ引数で使えますが、呼び出し側が名前を指定したときだけ動きます。`review` と `cross_check` の既定には含まれず、`delegate` の既定にもなりません。
+
+- レビューと分析の検証では `agents: ["local"]` を指定します。結果は他のエージェントと同じ形式で `results` に入ります。`comparison` が比較するのは Codex と Gemini のみですが、`consensus` には `local` の指摘も含まれます。
+- 調査やコーディングでは、`delegate` に `agent: "local"` を指定します。既定は読み取り専用で、モデルには依頼文と `paths` の内容だけを渡します。
+- `permission: "workspace-write"` を指定すると、worktree 内のファイル編集とコマンド実行ができます。編集用のツールとサンドボックスには Codex CLI を使い、接続先のモデルだけを Ollama に差し替えます。権限は `codex` エージェントと同じで、OpenAI のモデルは使いません。
+- 接続先はこのマシンのアドレスに限定しています。Ollama のクラウドモデルも拒否するため、渡したファイルがモデルの実行のために外部へ送られることはありません。
+- Ollama は自動では起動しません。`ollama serve` または `brew services start ollama` で起動しておいてください。停止している場合は `status` とエラーに表示されます。
+- 他のエージェントより時間がかかります。M3 Max（48GB）と `qwen3.8:27b` での実測は、数行のファイルのレビューが約50秒、小さな関数の追加（編集とコマンド実行）が約8分でした。このため、タイムアウトの既定値は 1200 秒、同時実行数は 1 です。
+- 読み取り専用の依頼で渡せるプロンプトは、既定の設定で約 147KB までです。超えた場合は、途中で切れた内容を読ませないようエラーにします。
+- `effort` に `low` を指定すると、読み取り専用の依頼では思考を省いて速く答えます。
+
 ### 呼び出しごとのモデル指定
 
 表に示したモデルは既定値であり、呼び出しごとに差し替えられます。`delegate` では `model`（および `effort`）、`review` と `cross_check` では `models`（例：`{"codex":"gpt-6.2-sol","antigravity":"gemini-4-neon-high"}`）で指定します。エージェント ID が「どの CLI とどの契約で動かすか」を、`model` が「どのモデルを使うか」を表します。
 
 - Antigravity のエージェントでは、`agy models` に表示されるモデルであればどれでも指定できます（Google の契約で利用できる Gemini と Claude）。利用可能な一覧は、`status` における各エージェントの `models` に表示されます。一覧にないモデルが指定された場合は、実行前に候補を添えて拒否します。モデル ID の接尾辞（`-low`、`-medium`、`-high`）が effort を決めるため、それと一致しない `effort` を指定した場合はエラーになります。
+- `local` では、`ollama list` に表示されるモデルを指定できます（例：`qwen3.6:35b`）。
 - Codex はモデル一覧を取得できないため、`models` は `null` になります。ChatGPT の契約で利用できるモデル名をそのまま渡してください。
 - API エージェントでは、その API が受け付けるモデル ID をそのまま指定できます（例：`{"claude-api":"claude-sonnet-5-5"}`）。一覧は取得しないので `models` は `null` です。
 - 同時実行数とロックの単位はエージェントごとのままで、モデルを変更しても変わりません。
@@ -140,6 +155,10 @@ claude mcp add agent-gateway-mcp --scope user \
 | `OPENAI_API_MODEL` / `OPENAI_API_EFFORT` | `gpt-6.3-astra` / `medium` |
 | `GEMINI_API_MODEL` / `GEMINI_API_EFFORT` | `gemini-4-neon` / `high` |
 | `CLAUDE_API_MODEL` / `CLAUDE_API_EFFORT` | `claude-opus-5-5` / `high`。effort に `default` を指定すると API の既定値を使います |
+| `LOCAL_MODEL` / `LOCAL_EFFORT` | `qwen3.8:27b` / `medium` |
+| `LOCAL_BASE_URL` | `http://127.0.0.1:11434`。このマシンのアドレスのみ指定できます |
+| `LOCAL_CONTEXT_TOKENS` | 65,536（最小 32,768）。大きくすると長い入力を扱えますが、メモリの使用量が増えます。書き込みの依頼では Codex 側の上限だけが変わるため、Ollama 側も `OLLAMA_CONTEXT_LENGTH` で同じ値以上にしてください |
+| `LOCAL_TIMEOUT_SEC` / `LOCAL_MAX_CONCURRENCY` | 1200 / 1 |
 | `AGY_WORKSPACE_WRITE` | `true`。Antigravity に worktree への書き込みを許可します。`0` を指定すると読み取り専用になります |
 | `AGY_RUN_COMMANDS` | `true`。Antigravity の書き込みタスクで、端末サンドボックス内のコマンド実行を許可します。`0` を指定すると編集のみになります |
 | `AGY_JSON_SCHEMA` / `AGY_SANDBOX` | `true` / `false`。`AGY_SANDBOX=1` を指定すると、読み取りタスクにも端末サンドボックスを適用します |

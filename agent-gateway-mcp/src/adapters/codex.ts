@@ -6,12 +6,23 @@ import { ParseError, parseModelOutput } from "../parse.js";
 import { MODEL_OUTPUT_JSON_SCHEMA } from "../schema.js";
 import { CliAdapter, ReviewerError, tail, type AgentAdapter, type AgentOutcome, type AgentStatus, type AgentTask } from "./types.js";
 
+/** A model server on this machine that Codex drives in place of OpenAI. */
+export interface LocalProvider {
+  baseUrl: string;
+  model: string;
+  effort: string;
+  contextTokens: number;
+}
+
 export class CodexAdapter extends CliAdapter implements AgentAdapter {
   readonly enforcesSchema = true;
   readonly runsCommands = true;
 
-  constructor(private readonly config: Config, env: NodeJS.ProcessEnv) {
+  private readonly name: string;
+
+  constructor(private readonly config: Config, env: NodeJS.ProcessEnv, private readonly local?: LocalProvider) {
     super(config.codexBin, env);
+    this.name = local ? "The local model (in Codex)" : "Codex";
   }
 
   async execute(task: AgentTask): Promise<AgentOutcome> {
@@ -19,16 +30,15 @@ export class CodexAdapter extends CliAdapter implements AgentAdapter {
     const args = [
       "exec", "--strict-config", "--skip-git-repo-check", "--ephemeral", "--color", "never",
       "--ignore-user-config", "--ignore-rules", "--disable", "apps", "--disable", "plugins", "--disable", "hooks",
-      "-c", 'forced_login_method="chatgpt"',
       "-c", 'approval_policy="never"',
-      "-c", 'model_provider="openai"',
+      ...this.providerArgs(),
       "-c", 'web_search="disabled"',
       "-c", "mcp_servers={}",
-      "--model", task.model ?? this.config.codexModel,
+      "--model", task.model ?? this.local?.model ?? this.config.codexModel,
       "--output-last-message", outFile,
       "--cd", task.workDir,
     ];
-    const effort = task.effort ?? this.config.codexEffort;
+    const effort = task.effort ?? this.local?.effort ?? this.config.codexEffort;
     if (effort !== "default") args.push("-c", `model_reasoning_effort="${effort}"`);
     if (task.permission === "workspace-write") {
       const denied = WORKSPACE_DENY_PATTERNS.map((pattern) => `${JSON.stringify(pattern)}="deny"`).join(",");
@@ -48,19 +58,21 @@ export class CodexAdapter extends CliAdapter implements AgentAdapter {
       await fs.writeFile(schemaFile, JSON.stringify(MODEL_OUTPUT_JSON_SCHEMA));
       args.push("--output-schema", schemaFile);
     }
-    const res = await this.run({ args: [...args, "-"], cwd: task.workDir, stdin: task.prompt, timeoutMs: task.timeoutMs, signal: task.signal });
+    // Codex starts itself again inside its sandbox, which refuses a symlink such as Homebrew's /opt/homebrew/bin/codex.
+    const bin = task.permission === "workspace-write" ? await this.realBin() : undefined;
+    const res = await this.run({ bin, withoutProxy: this.local !== undefined, args: [...args, "-"], cwd: task.workDir, stdin: task.prompt, timeoutMs: task.timeoutMs, signal: task.signal });
     if (res.timedOut) {
-      throw new ReviewerError(`Codex timed out after ${Math.round(task.timeoutMs / 1000)}s`, "timeout");
+      throw new ReviewerError(`${this.name} timed out after ${Math.round(task.timeoutMs / 1000)}s`, "timeout");
     }
     if (res.code !== 0) {
-      const hint = /login|auth|401|unauthori[sz]ed/i.test(res.stderr)
+      const hint = !this.local && /login|auth|401|unauthori[sz]ed/i.test(res.stderr)
         ? " Run `codex login` and sign in with ChatGPT." : "";
-      throw new ReviewerError(`Codex exited with code ${res.code ?? res.signal}.${hint}\n${tail(res.stderr)}`);
+      throw new ReviewerError(`${this.name} exited with code ${res.code ?? res.signal}.${hint}\n${tail(res.stderr)}`);
     }
 
     const response = await fs.readFile(outFile, "utf8").catch(() => res.stdout);
     if (task.kind === "delegate") {
-      if (!response.trim()) throw new ReviewerError("Codex returned an empty response.");
+      if (!response.trim()) throw new ReviewerError(`${this.name} returned an empty response.`);
       return { response };
     }
     try {
@@ -69,6 +81,17 @@ export class CodexAdapter extends CliAdapter implements AgentAdapter {
       if (e instanceof ParseError) throw new ReviewerError(`Codex: ${e.message}`);
       throw e;
     }
+  }
+
+  private providerArgs(): string[] {
+    if (!this.local) return ["-c", 'forced_login_method="chatgpt"', "-c", 'model_provider="openai"'];
+    const { baseUrl, contextTokens } = this.local;
+    return [
+      "-c", 'model_provider="agent_gateway_local"',
+      "-c", `model_providers.agent_gateway_local={name="Ollama",base_url=${JSON.stringify(baseUrl)},wire_api="responses"}`,
+      "-c", `model_context_window=${contextTokens}`,
+      "-c", "analytics.enabled=false",
+    ];
   }
 
   async status(workDir: string): Promise<AgentStatus> {

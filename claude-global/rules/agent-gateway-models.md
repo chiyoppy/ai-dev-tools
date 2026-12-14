@@ -9,6 +9,7 @@ Each seat is one of:
 - `antigravity [model]`: Antigravity CLI on your Google plan, through the same tools. The model can be any id that the gateway's `status` lists under `models` for that agent (Gemini or Claude on the Google plan).
 
 - `openai-api [model]`, `gemini-api [model]`, `claude-api [model]`: the vendor's API, billed to an API key, through the same tools (read-only work only: review, second opinion, research). Usable only when `status` shows the agent with `connection.ok: true`; otherwise skip the seat.
+- `local [model]`: a model in Ollama on this machine, through the same tools. It runs only when you ask for it in the conversation, so it has no row here by default.
 
 Without a model the agent's default from `status` is used.
 

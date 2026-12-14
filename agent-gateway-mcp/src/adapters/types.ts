@@ -1,3 +1,5 @@
+import fs from "node:fs/promises";
+import path from "node:path";
 import type { ModelOutput } from "../schema.js";
 import { baseChildEnv, runProcess, withBinDirOnPath, type RunOptions } from "../runner.js";
 
@@ -16,8 +18,8 @@ interface TaskContext {
 
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export type Effort = (typeof EFFORTS)[number];
-/** A model id is passed to the CLI as one argument; keep it to the characters model ids use. */
-export const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
+/** A model id is passed to the CLI as one argument; keep it to the characters model ids use (Ollama has namespaced ones, with slashes). */
+export const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/;
 
 export type AgentTask = TaskContext & (
   | { kind: "review" | "delegate"; permission: "read-only" }
@@ -45,12 +47,32 @@ export interface AgentAdapter {
 export abstract class CliAdapter {
   constructor(private readonly bin: string, private readonly parentEnv: NodeJS.ProcessEnv) {}
 
-  protected run(options: Omit<RunOptions, "bin" | "env">) {
+  /** `bin` starts the same CLI under another path, such as the file a symlink points to. */
+  protected run(options: Omit<RunOptions, "bin" | "env"> & { bin?: string; withoutProxy?: boolean }) {
+    const env = withBinDirOnPath(baseChildEnv(this.parentEnv), this.bin);
+    if (options.withoutProxy) {
+      for (const key of Object.keys(env)) if (/^https?_proxy$/i.test(key)) delete env[key];
+    }
     return runProcess({
       ...options,
-      bin: this.bin,
-      env: withBinDirOnPath(baseChildEnv(this.parentEnv), this.bin),
+      bin: options.bin ?? this.bin,
+      env,
     });
+  }
+
+  /** The file the CLI's path leads to after symlinks, or undefined when it cannot be found. */
+  protected async realBin(): Promise<string | undefined> {
+    const candidates = path.isAbsolute(this.bin) ? [this.bin]
+      : (this.parentEnv.PATH ?? "").split(path.delimiter).filter(Boolean).map((dir) => path.join(dir, this.bin));
+    for (const candidate of candidates) {
+      try {
+        await fs.access(candidate, fs.constants.X_OK);
+        return await fs.realpath(candidate);
+      } catch {
+        // Not here, or not executable: try the next directory.
+      }
+    }
+    return undefined;
   }
 }
 

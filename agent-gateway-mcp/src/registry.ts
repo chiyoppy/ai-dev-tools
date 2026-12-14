@@ -7,14 +7,15 @@ import { AgyAdapter } from "./adapters/agy.js";
 import { ApiAdapter, type ApiProvider } from "./adapters/api.js";
 import { CodexAdapter } from "./adapters/codex.js";
 import { anthropicProvider, geminiProvider, openaiProvider } from "./adapters/providers.js";
+import { OllamaAdapter } from "./adapters/ollama.js";
 import type { AgentAdapter, AgentTask, Permission } from "./adapters/types.js";
 import type { Config } from "./config.js";
 import { API_AGENT_IDS, type ApiAgentId, type LegacyReviewerName, type ReviewerName } from "./schema.js";
 
 /** The CLI agents that review by default. */
 export const DEFAULT_REVIEW_AGENT_IDS = ["codex", "antigravity"] as const;
-/** Agents that can take part in review and cross_check (one per reviewer slot). The API agents join only when asked. */
-export const REVIEW_AGENT_IDS = [...DEFAULT_REVIEW_AGENT_IDS, ...API_AGENT_IDS] as const;
+/** Agents that can take part in review and cross_check (one per reviewer slot). The API agents and the local model join only when asked. */
+export const REVIEW_AGENT_IDS = [...DEFAULT_REVIEW_AGENT_IDS, ...API_AGENT_IDS, "local"] as const;
 /** Every agent; antigravity-opus is for delegate only. */
 export const AGENT_IDS = [...REVIEW_AGENT_IDS, "antigravity-opus"] as const;
 export type AgentId = (typeof AGENT_IDS)[number];
@@ -28,16 +29,18 @@ export interface AgentProfile {
   id: AgentId;
   /** Reviewer slot in review results; null for delegate-only profiles. */
   reviewer: ReviewerName | null;
-  provider: "openai" | "google" | "anthropic";
-  /** How the agent reaches its model: a CLI signed in to a plan, or a vendor API with an API key. */
-  backend: "cli" | "api";
-  /** An agent that is off until configured (an API key is set); its absence is not a setup failure. */
+  provider: "openai" | "google" | "anthropic" | "ollama";
+  /** How the agent reaches its model: a CLI signed in to a plan, a vendor API with an API key, or a model server on this machine. */
+  backend: "cli" | "api" | "local";
+  /** An agent that is off until configured (an API key is set, Ollama is running); its absence is not a setup failure. */
   optional: boolean;
   model: string | null;
   effort: string | null;
   permissions: readonly Permission[];
   /** Tasks this profile runs at once; the rest queue. */
   maxConcurrency: number;
+  /** Timeout when the caller names none. */
+  defaultTimeoutMs: number;
   adapter: AgentAdapter;
 }
 
@@ -61,20 +64,25 @@ export class AgentRegistry {
     this.profiles = [
       {
         id: "codex", reviewer: "codex", provider: "openai", backend: "cli", optional: false, model: config.codexModel, effort: config.codexEffort,
-        permissions: ["read-only", "workspace-write"], maxConcurrency: config.maxConcurrency.codex, adapter: new CodexAdapter(config, env),
+        permissions: ["read-only", "workspace-write"], maxConcurrency: config.maxConcurrency.codex, defaultTimeoutMs: config.defaultTimeoutMs, adapter: new CodexAdapter(config, env),
       },
       {
         id: "antigravity", reviewer: "gemini", provider: "google", backend: "cli", optional: false, model: config.agyModel ?? null, effort: config.agyEffort ?? null,
-        permissions: agyPermissions, maxConcurrency: config.maxConcurrency.agy, adapter: new AgyAdapter(config, env),
+        permissions: agyPermissions, maxConcurrency: config.maxConcurrency.agy, defaultTimeoutMs: config.defaultTimeoutMs, adapter: new AgyAdapter(config, env),
       },
       {
         // Claude Opus through the user's Google plan in agy, so delegated work does not use Claude's own limits.
         id: "antigravity-opus", reviewer: null, provider: "google", backend: "cli", optional: false,
         model: config.agyOpusModel ?? null, effort: config.agyOpusEffort ?? null,
-        permissions: agyPermissions, maxConcurrency: config.maxConcurrency.agy,
+        permissions: agyPermissions, maxConcurrency: config.maxConcurrency.agy, defaultTimeoutMs: config.defaultTimeoutMs,
         adapter: new AgyAdapter(config, env, { model: config.agyOpusModel, effort: config.agyOpusEffort }),
       },
       ...apiProfiles(config, env, apiProviders),
+      {
+        id: "local", reviewer: "local", provider: "ollama", backend: "local", model: config.localModel, effort: config.localEffort,
+        permissions: ["read-only", "workspace-write"], maxConcurrency: config.maxConcurrency.local,
+        defaultTimeoutMs: config.localTimeoutMs, optional: true, adapter: new OllamaAdapter(config, env),
+      },
     ];
   }
 
@@ -148,7 +156,7 @@ function apiProfiles(config: Config, env: NodeJS.ProcessEnv, overrides: ApiProvi
   return specs.map((spec) => ({
     id: spec.id, reviewer: spec.id, provider: spec.provider, backend: "api", optional: true,
     model: spec.model, effort: spec.effort ?? null,
-    permissions: ["read-only"], maxConcurrency: config.maxConcurrency.api,
+    permissions: ["read-only"], maxConcurrency: config.maxConcurrency.api, defaultTimeoutMs: config.defaultTimeoutMs,
     adapter: new ApiAdapter({
       label: spec.label, keyVars: spec.keyVars, model: spec.model, effort: spec.effort,
       provider: overrides[spec.id] ?? spec.client,

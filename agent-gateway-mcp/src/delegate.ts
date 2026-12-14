@@ -69,7 +69,7 @@ export async function runDelegate(req: DelegateRequest, deps: Deps, signal?: Abo
   const model = req.model ?? agent.model;
   const started = Date.now();
   try {
-    const timeoutMs = req.timeoutSec ? req.timeoutSec * 1000 : deps.config.defaultTimeoutMs;
+    const timeoutMs = req.timeoutSec ? req.timeoutSec * 1000 : agent.defaultTimeoutMs;
     const outcome = await deps.registry.execute(agent, workspace
       ? { kind: "delegate", permission: "workspace-write", workspace, deniedPaths: deps.deniedPaths, prompt, timeoutMs, signal, ...choice }
       : { kind: "delegate", permission: "read-only", prompt, timeoutMs, signal, ...choice }, onState);

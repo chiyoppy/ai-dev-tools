@@ -22,8 +22,12 @@ if (mode === "slow") {
   const write = has('default_permissions="agent_gateway"');
   if (args[0] !== "exec") problems.push("not exec");
   if (!write && get("--sandbox") !== "read-only") problems.push("sandbox is not read-only");
+  // Write tasks of the local agent: Codex is the harness and Ollama on this machine the model.
+  const local = has('model_provider="agent_gateway_local"');
+  if (local && !args.some((arg) => /^model_providers\.agent_gateway_local=.*base_url="http:\/\/127\.0\.0\.1:\d+\/v1"/.test(arg))) problems.push("local provider is not on this machine");
+  if (local && Object.keys(process.env).some((key) => /^https?_proxy$/i.test(key))) problems.push("a proxy could receive the local prompt");
   for (const arg of [
-    'forced_login_method="chatgpt"', 'approval_policy="never"', 'model_provider="openai"',
+    ...(local ? ["analytics.enabled=false"] : ['forced_login_method="chatgpt"', 'model_provider="openai"']), 'approval_policy="never"',
     'web_search="disabled"', 'mcp_servers={}', "--ignore-user-config", "--ignore-rules",
   ]) if (!has(arg)) problems.push(`missing ${arg}`);
   if (!write && (!has("shell_tool") || !has("unified_exec") || has("--add-dir"))) problems.push("read tools enabled");
@@ -37,7 +41,7 @@ if (mode === "slow") {
   const model = get("--model");
   const effort = /model_reasoning_effort="(\w+)"/.exec(args.join(" "))?.[1];
   const picked = model !== "gpt-6.2-sol" || effort !== "medium";
-  if (!["gpt-6.2-sol", "gpt-6.2-luna"].includes(model)) problems.push(`unknown model ${model}`);
+  if (!(local ? ["qwen3.8:27b"] : ["gpt-6.2-sol", "gpt-6.2-luna"]).includes(model)) problems.push(`unknown model ${model}`);
   if (!effort) problems.push("missing model_reasoning_effort");
   if (process.env.OPENAI_API_KEY || process.env.CODEX_API_KEY || process.env.GEMINI_API_KEY) problems.push("API key leaked into codex env");
   if (stdin.includes("BEGIN OPENSSH PRIVATE KEY") || stdin.includes("synthetic-secret-from-env")) problems.push("secret reached prompt");
