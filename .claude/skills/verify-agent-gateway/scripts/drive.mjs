@@ -205,8 +205,8 @@ async function doctor(flags) {
   const checks = [];
   const check = (name, ok, detail) => checks.push({ name, ok: Boolean(ok), detail });
 
-  const [major, minor] = process.versions.node.split(".").map(Number);
-  check("node >= 20.11", major > 20 || (major === 20 && minor >= 11), process.versions.node);
+  const [major] = process.versions.node.split(".").map(Number);
+  check("node >= 22", major >= 22, process.versions.node);
   check("dependencies installed", existsSync(path.join(gateway, "node_modules", "@modelcontextprotocol", "sdk")), "agent-gateway-mcp/node_modules");
 
   const stale = [];
@@ -234,7 +234,9 @@ async function doctor(flags) {
       const body = status.structuredContent ?? {};
       check("allowed roots are this run's fixture directories", JSON.stringify(body.allowedRoots) === JSON.stringify([run.repo, run.git]), JSON.stringify(body.allowedRoots));
       for (const agent of body.agents ?? []) {
-        check(`agent ${agent.id} reachable`, agent.connection?.ok, `${agent.model} / ${agent.connection?.authentication}: ${agent.connection?.detail}`);
+        // An optional agent (an API backend whose key is not set) is off, not broken.
+        const off = agent.optional && agent.connection?.authentication === "unavailable";
+        check(`agent ${agent.id} ${off ? "off (optional)" : "reachable"}`, off || agent.connection?.ok, `${agent.model} / ${agent.connection?.authentication}: ${agent.connection?.detail}`);
       }
       check("CLIs under test", true, JSON.stringify(session.clis));
     } catch (error) {

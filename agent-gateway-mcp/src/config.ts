@@ -23,9 +23,16 @@ export interface Config {
   /** Whether an Antigravity write task may run shell commands in the worktree (inside agy's terminal sandbox). */
   agyRunCommands: boolean;
   agyJsonSchema: boolean;
+  /** Models and efforts of the API-key agents (each runs only when its key is set). */
+  openaiApiModel: string;
+  openaiApiEffort?: string;
+  geminiApiModel: string;
+  geminiApiEffort?: string;
+  claudeApiModel: string;
+  claudeApiEffort?: string;
   legacyTools: boolean;
   /** Tasks one agent profile runs at once; the rest queue. */
-  maxConcurrency: { codex: number; agy: number };
+  maxConcurrency: { codex: number; agy: number; api: number };
   /** Directory for the per-agent cross-process locks. */
   lockDir: string;
   defaultTimeoutMs: number;
@@ -92,6 +99,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const agyOpusEffort = agyOpusEffortRaw === "default" ? undefined : agyOpusEffortRaw;
   const concurrency = (name: string, fallback: number) => Math.min(8, positiveInt(env[name], name, fallback));
   const maxConcurrency = concurrency("AGENT_GATEWAY_MAX_CONCURRENCY", 2);
+  const apiEffort = (name: string, fallback: string) => {
+    const value = effort(env[name], name, fallback);
+    return value === "default" ? undefined : value;
+  };
   checkModelEffort(agyOpusModel, agyOpusEffort, "AGY_OPUS_MODEL", "AGY_OPUS_EFFORT");
   return {
     allowedRoots: roots(gateway("ALLOWED_ROOTS")),
@@ -111,10 +122,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     agySandbox: enabled(env.AGY_SANDBOX, false),
     agyRunCommands: enabled(env.AGY_RUN_COMMANDS, true),
     agyJsonSchema: enabled(env.AGY_JSON_SCHEMA, true),
+    openaiApiModel: env.OPENAI_API_MODEL?.trim() || "gpt-6.3-astra",
+    openaiApiEffort: apiEffort("OPENAI_API_EFFORT", "medium"),
+    geminiApiModel: env.GEMINI_API_MODEL?.trim() || "gemini-4-neon",
+    geminiApiEffort: apiEffort("GEMINI_API_EFFORT", "high"),
+    claudeApiModel: env.CLAUDE_API_MODEL?.trim() || "claude-opus-5-5",
+    claudeApiEffort: apiEffort("CLAUDE_API_EFFORT", "high"),
     legacyTools: enabled(env.AGENT_GATEWAY_LEGACY_TOOLS, true),
     maxConcurrency: {
       codex: concurrency("CODEX_MAX_CONCURRENCY", maxConcurrency),
       agy: concurrency("AGY_MAX_CONCURRENCY", maxConcurrency),
+      api: concurrency("API_MAX_CONCURRENCY", maxConcurrency),
     },
     lockDir: env.AGENT_GATEWAY_LOCK_DIR?.trim()
       ? path.resolve(expandHome(env.AGENT_GATEWAY_LOCK_DIR.trim()))

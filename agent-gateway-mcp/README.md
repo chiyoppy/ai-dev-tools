@@ -1,6 +1,6 @@
 # Agent Gateway MCP
 
-Claude Code や Claude Desktop から Codex と Antigravity へ作業を依頼するためのローカル MCP サーバーです。Node.js 20.11 以上と、`--ignore-user-config` およびカスタム権限プロファイルに対応した Codex CLI が必要です。Codex CLI 0.175.0 と Antigravity CLI 1.5.27 のフラグを前提としています。
+Claude Code や Claude Desktop から Codex と Antigravity へ作業を依頼するためのローカル MCP サーバーです。API キーを設定すれば、OpenAI API、Gemini API、Claude API にも直接依頼できます。Node.js 22 以上と、`--ignore-user-config` およびカスタム権限プロファイルに対応した Codex CLI が必要です。Codex CLI 0.175.0 と Antigravity CLI 1.5.27 のフラグを前提としています。
 
 ## ツール
 
@@ -11,7 +11,7 @@ Claude Code や Claude Desktop から Codex と Antigravity へ作業を依頼�
 | `delegate` | 1つのエージェントへ調査、実装、修正、テストを委譲します | `task`、`agent`、`permission`、`workspace`、`paths` |
 | `status` | 既定プロファイル、CLI と接続の状態、同時実行数、読み書きの許可範囲を確認します | なし |
 
-`review` と `cross_check` は既存の `results`、`comparison`、`files`、`skipped` を返します。一方のエージェントが失敗しても、もう一方の結果は利用できます。diff のみを `review` したい場合は `paths: []` を指定します。`cross_check` ではパスや diff を省略し、仮説だけを渡すことも可能です。`timeoutSec` には 10〜1800 秒を指定できます。
+`review` と `cross_check` は既存の `results`、`comparison`、`files`、`skipped` に加えて `consensus` を返します。`comparison` は codex と gemini の2者比較、`consensus` は成功したレビュアーが2者以上いるときに、どのレビュアーが同じ問題を指摘したかを人数の多い順にまとめたものです（API エージェントを含む任意の組み合わせで使えます）。一部のエージェントが失敗しても、残りの結果は利用できます。diff のみを `review` したい場合は `paths: []` を指定します。`cross_check` ではパスや diff を省略し、仮説だけを渡すことも可能です。`timeoutSec` には 10〜1800 秒を指定できます。
 
 差分は `diff` に直接貼り付ける代わりに `diffRef` で指定できます。`{"repo": "/path/to/checkout", "base": "main"}` のように指定すると、ゲートウェイ自身が `git diff` を実行します。対象は `base` との分岐点から作業ツリーまで（追跡中のファイルのみ）で、`head` を指定した場合はそのコミットまでが対象になります。新規の未追跡ファイルは `paths` で渡してください。`diffRef` にも `paths` と同じ規則が適用され、機密情報とみられるファイルの差分は除外して `skipped` に記載されます。また、機密情報とみられる文字列はマスクされ、500,000 バイトを超える差分は拒否されます。
 
@@ -24,8 +24,23 @@ Claude Code や Claude Desktop から Codex と Antigravity へ作業を依頼�
 | `codex` | `gpt-6.2-sol` | `medium` | `read-only`、`workspace-write` |
 | `antigravity` | `gemini-4-neon-high` | `high` | `read-only`、`workspace-write`（`AGY_WORKSPACE_WRITE=0` で `read-only` のみ） |
 | `antigravity-opus` | `claude-opus-5-5-high` | `high` | `antigravity` と同じ（`delegate` 専用） |
+| `openai-api` | `gpt-6.3-astra` | `medium` | `read-only`（`OPENAI_API_KEY` があるときのみ） |
+| `gemini-api` | `gemini-4-neon` | `high` | `read-only`（`GEMINI_API_KEY` または `GOOGLE_API_KEY` があるときのみ） |
+| `claude-api` | `claude-opus-5-5` | `high` | `read-only`（`ANTHROPIC_API_KEY` があるときのみ） |
 
 `antigravity-opus` は、Antigravity のサブスクリプション枠（`agy usage` の「Claude and GPT models」）で Claude Opus 5.5 を動かし、Claude 側の利用枠を消費せずに作業を委譲するためのプロファイルです。`review` と `cross_check` には参加しません。agy のモデル ID には effort の接尾辞が含まれており、`--effort` と一致しないと agy が実行を拒否するため、起動時に `AGY_OPUS_MODEL` と `AGY_OPUS_EFFORT` の整合性を検証します。また、`status` ではそのモデルが `agy models` に含まれているかも確認します。
+
+### API エージェント（`openai-api`、`gemini-api`、`claude-api`）
+
+CLI とサブスクリプションの代わりに、各社の公式 SDK（`openai`、`@google/genai`、`@anthropic-ai/sdk`）で API を直接呼び出すエージェントです。対応する API キーが環境変数にあるときだけ動き、料金はその API キーに課金されます。キーがなければ `status` で `connection.ok: false`（`optional: true`）と表示され、`setup.sh` の確認でも「off」として扱われ失敗にはなりません。
+
+- 既定のレビュー（`codex` と `antigravity`）には加わりません。`review` / `cross_check` の `agents` に `["codex", "claude-api"]` のように書いたとき、または `delegate` の `agent` に指定したときだけ使われます。
+- ツールを持たないため `read-only` のみです。ゲートウェイが `paths` のファイルを検証・マスクしてプロンプトに入れ、モデルは文章（レビューでは JSON）で答えます。コードの修正案は応答の中に書かれるので、呼び出し側が適用します。`workspace-write` は拒否します。
+- レビューでは各 API の構造化出力（OpenAI の `text.format` の strict JSON Schema、Gemini の `responseJsonSchema`、Claude の `output_config.format`）でスキーマを強制し、ゲートウェイ側でも Zod で検証します。
+- effort は OpenAI では `reasoning.effort`、Gemini では `thinkingLevel`（`max` は `xhigh` に読み替え）、Claude では adaptive thinking の `output_config.effort` になります。Claude ではポリシー判定で断られたときに API 側の既定フォールバックへ切り替える `fallbacks: "default"` を付けています。
+- `status` は API キーが設定されているかだけを見て、API は呼びません（`authentication: "unverified"`）。キーが無効な場合は最初の呼び出しで HTTP 401 としてわかります。
+- API キーはゲートウェイのプロセスにだけ渡り、Codex や agy の子プロセスには渡しません。値は結果とログからマスクされます。
+- キーは Claude Code の MCP 登録の `env` に書くか、ゲートウェイを起動するシェルの環境変数として渡します。登録に書くと `~/.claude.json` に平文で残る点に注意してください。
 
 ### 呼び出しごとのモデル指定
 
@@ -33,9 +48,10 @@ Claude Code や Claude Desktop から Codex と Antigravity へ作業を依頼�
 
 - Antigravity のエージェントでは、`agy models` に表示されるモデルであればどれでも指定できます（Google の契約で利用できる Gemini と Claude）。利用可能な一覧は、`status` における各エージェントの `models` に表示されます。一覧にないモデルが指定された場合は、実行前に候補を添えて拒否します。モデル ID の接尾辞（`-low`、`-medium`、`-high`）が effort を決めるため、それと一致しない `effort` を指定した場合はエラーになります。
 - Codex はモデル一覧を取得できないため、`models` は `null` になります。ChatGPT の契約で利用できるモデル名をそのまま渡してください。
+- API エージェントでは、その API が受け付けるモデル ID をそのまま指定できます（例：`{"claude-api":"claude-sonnet-5-5"}`）。一覧は取得しないので `models` は `null` です。
 - 同時実行数とロックの単位はエージェントごとのままで、モデルを変更しても変わりません。
 
-レビューとクロスチェックでは既定で両方のエージェントを使用し、委譲の既定は Codex の `read-only` です。各エージェントは `AGENT_GATEWAY_MAX_CONCURRENCY` 件（既定 2）まで同時実行でき、上限を超えた依頼は到着順に待機します。この上限は同一マシン上のすべてのゲートウェイプロセスで共有され、`AGENT_GATEWAY_LOCK_DIR` 配下のロックで制御されます。エージェント別に変更したい場合は `CODEX_MAX_CONCURRENCY` と `AGY_MAX_CONCURRENCY` を指定します。同じチェックアウトに対する書き込み委譲は、エージェントや同時実行数の設定にかかわらず常に1件ずつ実行されます。待機時間はエージェントの実行タイムアウトに含まれません。MCP クライアントからキャンセルが通知されると、待機中の依頼は破棄され、実行中の CLI は終了します。ロックを取得できなかった場合、書き込み委譲は再試行可能なエラーを返し、読み取り専用の依頼はロックなしで続行できます。なお、ロックに記録されたプロセスがすでに終了している場合は回復します。使用量は CodexBar で確認してください。
+レビューとクロスチェックでは既定で両方のエージェントを使用し、委譲の既定は Codex の `read-only` です。各エージェントは `AGENT_GATEWAY_MAX_CONCURRENCY` 件（既定 2）まで同時実行でき、上限を超えた依頼は到着順に待機します。この上限は同一マシン上のすべてのゲートウェイプロセスで共有され、`AGENT_GATEWAY_LOCK_DIR` 配下のロックで制御されます。エージェント別に変更したい場合は `CODEX_MAX_CONCURRENCY`、`AGY_MAX_CONCURRENCY`、`API_MAX_CONCURRENCY`（API エージェント3つそれぞれに適用）を指定します。同じチェックアウトに対する書き込み委譲は、エージェントや同時実行数の設定にかかわらず常に1件ずつ実行されます。待機時間はエージェントの実行タイムアウトに含まれません。MCP クライアントからキャンセルが通知されると、待機中の依頼は破棄され、実行中の CLI は終了します。ロックを取得できなかった場合、書き込み委譲は再試行可能なエラーを返し、読み取り専用の依頼はロックなしで続行できます。なお、ロックに記録されたプロセスがすでに終了している場合は回復します。使用量は CodexBar で確認してください。
 
 ### 認証と権限
 
@@ -111,13 +127,19 @@ claude mcp add agent-gateway-mcp --scope user \
 | `AGENT_GATEWAY_ALLOWED_ROOTS` / `AGENT_GATEWAY_WRITABLE_ROOTS` | 空。macOS/Linux ではパスをコロン区切りで指定します |
 | `AGENT_GATEWAY_WORKTREE_REPOS` | 空。この配下のリポジトリに属する、リンクされた worktree を書き込み可能にします（コロン区切り） |
 | `AGENT_GATEWAY_DENIED_PATHS` | 空。追加で拒否するパスをコロン区切りで指定します |
-| `AGENT_GATEWAY_MAX_CONCURRENCY` | 2。エージェントごとの同時実行数（最大 8）。`CODEX_MAX_CONCURRENCY`、`AGY_MAX_CONCURRENCY` で個別に上書きできます |
+| `AGENT_GATEWAY_MAX_CONCURRENCY` | 2。エージェントごとの同時実行数（最大 8）。`CODEX_MAX_CONCURRENCY`、`AGY_MAX_CONCURRENCY`、`API_MAX_CONCURRENCY` で個別に上書きできます |
 | `AGENT_GATEWAY_PROGRESS_SEC` | 20。進捗通知の間隔 |
 | `AGENT_GATEWAY_TIMEOUT_SEC` | 300 |
 | `AGENT_GATEWAY_MAX_FILES` / `AGENT_GATEWAY_MAX_FILE_BYTES` / `AGENT_GATEWAY_MAX_TOTAL_BYTES` | 50 / 200,000 / 1,000,000 |
 | `CODEX_MODEL` / `CODEX_EFFORT` | `gpt-6.2-sol` / `medium` |
 | `AGY_MODEL` / `AGY_EFFORT` | `gemini-4-neon-high` / `high` |
 | `AGY_OPUS_MODEL` / `AGY_OPUS_EFFORT` | `claude-opus-5-5-high` / `high`。接尾辞と effort を揃えます |
+| `OPENAI_API_KEY` | なし。設定すると `openai-api` が有効になります |
+| `GEMINI_API_KEY`（または `GOOGLE_API_KEY`） | なし。設定すると `gemini-api` が有効になります |
+| `ANTHROPIC_API_KEY` | なし。設定すると `claude-api` が有効になります |
+| `OPENAI_API_MODEL` / `OPENAI_API_EFFORT` | `gpt-6.3-astra` / `medium` |
+| `GEMINI_API_MODEL` / `GEMINI_API_EFFORT` | `gemini-4-neon` / `high` |
+| `CLAUDE_API_MODEL` / `CLAUDE_API_EFFORT` | `claude-opus-5-5` / `high`。effort に `default` を指定すると API の既定値を使います |
 | `AGY_WORKSPACE_WRITE` | `true`。Antigravity に worktree への書き込みを許可します。`0` を指定すると読み取り専用になります |
 | `AGY_RUN_COMMANDS` | `true`。Antigravity の書き込みタスクで、端末サンドボックス内のコマンド実行を許可します。`0` を指定すると編集のみになります |
 | `AGY_JSON_SCHEMA` / `AGY_SANDBOX` | `true` / `false`。`AGY_SANDBOX=1` を指定すると、読み取りタスクにも端末サンドボックスを適用します |

@@ -8,6 +8,8 @@ Each seat is one of:
 - `codex [model] [effort]`: Codex CLI on your ChatGPT plan, through `delegate`, `review` or `cross_check` of `agent-gateway-mcp`.
 - `antigravity [model]`: Antigravity CLI on your Google plan, through the same tools. The model can be any id that the gateway's `status` lists under `models` for that agent (Gemini or Claude on the Google plan).
 
+- `openai-api [model]`, `gemini-api [model]`, `claude-api [model]`: the vendor's API, billed to an API key, through the same tools (read-only work only: review, second opinion, research). Usable only when `status` shows the agent with `connection.ok: true`; otherwise skip the seat.
+
 Without a model the agent's default from `status` is used.
 
 | Work | Seats |
@@ -23,7 +25,7 @@ Without a model the agent's default from `status` is used.
 
 ## The reviewer is never the author's vendor
 
-Whoever designed or implemented a piece of work does not review it, and neither does another model of the same vendor. Vendors here are Anthropic (every `claude ...` seat, the orchestrator itself, and a Claude model run through `antigravity`), OpenAI (`codex`) and Google (Gemini through `antigravity`).
+Whoever designed or implemented a piece of work does not review it, and neither does another model of the same vendor. Vendors here are Anthropic (every `claude ...` seat, the orchestrator itself, a Claude model run through `antigravity`, and `claude-api`), OpenAI (`codex` and `openai-api`) and Google (Gemini through `antigravity`, and `gemini-api`).
 
 - Work made by a Claude seat or by the orchestrator is reviewed by `codex` and by Gemini through `antigravity`.
 - Work made by `codex` is reviewed by Gemini through `antigravity` and by a Claude seat.
