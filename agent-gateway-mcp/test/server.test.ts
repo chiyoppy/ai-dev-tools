@@ -156,6 +156,10 @@ describe("review gateway", () => {
         { id: "codex", effort: "medium", maxConcurrency: 2, permissions: ["read-only", "workspace-write"], connection: { authentication: "verified" } },
         { id: "antigravity", effort: "high", maxConcurrency: 2, permissions: ["read-only", "workspace-write"], connection: { authentication: "unverified" } },
         { id: "antigravity-opus", model: "claude-opus-5-5-high", effort: "high", connection: { ok: true } },
+        // The test env sets OPENAI_API_KEY and GEMINI_API_KEY but no ANTHROPIC_API_KEY.
+        { id: "openai-api", backend: "api", optional: true, model: "gpt-6.3-astra", permissions: ["read-only"], connection: { ok: true, authentication: "unverified" } },
+        { id: "gemini-api", backend: "api", optional: true, model: "gemini-4-neon", permissions: ["read-only"], connection: { ok: true } },
+        { id: "claude-api", backend: "api", optional: true, model: "claude-opus-5-5", effort: "high", connection: { ok: false, authentication: "unavailable" } },
         { id: "local", model: "qwen3.8:27b", optional: true, maxConcurrency: 1, connection: { ok: false, detail: expect.stringContaining("ollama serve") } },
       ],
     });
@@ -390,7 +394,7 @@ describe("worktree delegation", () => {
     expect((await client.callTool({ name: "review", arguments: { paths: [file], models: { "antigravity-opus": "x" } } })).isError).toBe(true);
 
     const status = (await client.callTool({ name: "status", arguments: {} })).structuredContent as { agents: { id: string; models: string[] | null }[] };
-    expect(status.agents.map(({ id, models }) => [id, models?.length ?? null])).toEqual([["codex", null], ["antigravity", 5], ["antigravity-opus", 5], ["local", null]]);
+    expect(status.agents.map(({ id, models }) => [id, models?.length ?? null])).toEqual([["codex", null], ["antigravity", 5], ["antigravity-opus", 5], ["openai-api", null], ["gemini-api", null], ["claude-api", null], ["local", null]]);
   });
 
   it("keeps one writer per worktree even when the agent has a free slot", async () => {
@@ -484,8 +488,7 @@ describe("local model", () => {
     const all = (await client.callTool({ name: "cross_check", arguments: { claim: "Fine.", agents: ["codex", "antigravity", "local"] } })).structuredContent as CrossReviewOutput;
     expect(all.results.map(({ reviewer, status }) => [reviewer, status])).toEqual([["codex", "ok"], ["gemini", "ok"], ["local", "ok"]]);
     expect(all.comparison).not.toBeNull();
-    const legacy = (await client.callTool({ name: "review", arguments: { paths: [file], reviewers: ["local"] } })).structuredContent as CrossReviewOutput;
-    expect(legacy.results[0]).toMatchObject({ reviewer: "local", status: "ok" });
+    expect(all.consensus).not.toBeNull();
   });
 
   it("runs a delegated task without tools, on the model and effort the caller names", async () => {

@@ -4,7 +4,7 @@ import { resolveDiff, type DiffRef, type GitContext } from "./git.js";
 import { collectFiles, PathAccessError } from "./pathGuard.js";
 import { buildPrompt, type PromptInput } from "./prompt.js";
 import type { Redactor } from "./secrets.js";
-import type { Comparison, CrossReviewOutput, Finding, ReviewerName, ReviewerResult } from "./schema.js";
+import { SEVERITIES, type Comparison, type Consensus, type CrossReviewOutput, type Finding, type LegacyReviewerName, type ReviewerName, type ReviewerResult } from "./schema.js";
 import { ReviewerError } from "./adapters/types.js";
 import type { AgentId, AgentProfile, AgentRegistry, ReviewAgentId, TaskState } from "./registry.js";
 
@@ -17,7 +17,7 @@ export interface CrossReviewRequest {
   /** Where to take the diff from, in place of `diff`. */
   diffRef?: DiffRef;
   claim?: string;
-  reviewers?: ReviewerName[];
+  reviewers?: LegacyReviewerName[];
   agents?: ReviewAgentId[];
   /** Model per agent for this call only, e.g. { codex: "gpt-6.2-sol" }. */
   models?: Partial<Record<ReviewAgentId, string>>;
@@ -68,6 +68,37 @@ export function compareFindings(codex: ReviewerResult | undefined, gemini: Revie
     geminiOnly: remaining,
     verdicts: { codex: codex.verdict, gemini: gemini.verdict, agree: codex.verdict === gemini.verdict },
   };
+}
+
+/**
+ * Groups the findings of every reviewer that succeeded into issues, by file and nearby line,
+ * so a review with more than the codex/gemini pair still shows where reviewers agree.
+ */
+export function buildConsensus(results: ReviewerResult[]): Consensus | null {
+  const ok = results.filter((result) => result.status === "ok");
+  if (ok.length < 2) return null;
+  const issues: Consensus["issues"] = [];
+  for (const result of ok) {
+    // Each reviewer joins an issue at most once.
+    const joined = new Set<number>();
+    for (const finding of result.findings) {
+      const index = issues.findIndex((issue, i) => !joined.has(i) && issue.findings.some((other) => sameIssue(finding, other)));
+      if (index === -1) {
+        joined.add(issues.length);
+        issues.push({ file: finding.file, line: finding.line, title: finding.title, severity: finding.severity, reviewers: [result.reviewer], findings: [finding] });
+        continue;
+      }
+      const issue = issues[index]!;
+      joined.add(index);
+      issue.findings.push(finding);
+      if (!issue.reviewers.includes(result.reviewer)) issue.reviewers.push(result.reviewer);
+      // The issue takes the most severe rating any reviewer gave it.
+      if (SEVERITIES.indexOf(finding.severity) < SEVERITIES.indexOf(issue.severity)) issue.severity = finding.severity;
+    }
+  }
+  issues.sort((a, b) => b.reviewers.length - a.reviewers.length || SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity));
+  const verdicts = Object.fromEntries(ok.map((result) => [result.reviewer, result.verdict]));
+  return { issues, verdicts, agree: new Set(Object.values(verdicts)).size === 1 };
 }
 
 async function runOne(profile: AgentProfile & { reviewer: ReviewerName }, prompt: string, timeoutMs: number, deps: Deps, signal?: AbortSignal, onState?: (state: TaskState) => void, model?: string): Promise<ReviewerResult> {
@@ -124,7 +155,7 @@ export async function runCrossReview(
 
   deps.log(`${req.mode}: ${files.length} file(s), agents=${active.map((profile) => profile.id).join(",")}`);
 
-  // Both reviewers run at once; one failing or timing out never discards the other's result.
+  // All reviewers run at once; one failing or timing out never discards the others' results.
   const startedAt = Date.now();
   const finishedAt: number[] = [];
   const settled = await Promise.allSettled(
@@ -153,7 +184,7 @@ export async function runCrossReview(
     };
   });
 
-  // The local reviewer is opt-in, so its absence is not worth a "skipped" row.
+  // The default CLI pair is always listed, so callers of the original two-reviewer tool see both slots.
   for (const name of ["codex", "gemini"] as const) {
     if (!wanted.has(name)) {
       results.push({ reviewer: name, status: "skipped", durationMs: 0, model: null, summary: null, verdict: null, findings: [], error: null });
@@ -164,6 +195,7 @@ export async function runCrossReview(
   const out: CrossReviewOutput = {
     results,
     comparison: compareFindings(byName("codex"), byName("gemini")),
+    consensus: buildConsensus(results),
     files: files.map((f) => f.path),
     skipped,
     ...(resolved ? { diffRef: { repo: resolved.repo, base: resolved.base, head: resolved.head, files: resolved.files } } : {}),

@@ -88,7 +88,7 @@ export class OllamaAdapter implements AgentAdapter {
     try {
       const offered = await this.models();
       if (!offered.includes(this.config.localModel)) {
-        return { ok: false, authentication: "unverified", detail: `Model ${this.config.localModel} is not installed. Run \`ollama pull ${this.config.localModel}\`.` };
+        return { ok: false, authentication: "unavailable", detail: `Model ${this.config.localModel} is not installed. Run \`ollama pull ${this.config.localModel}\`.` };
       }
       return { ok: true, authentication: "verified", detail: "Ollama is running and the model is installed. No sign-in is needed." };
     } catch (e) {

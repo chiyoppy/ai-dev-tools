@@ -4,7 +4,7 @@ Status tells the client which agents are configured, with which model and effort
 
 ## Sub-features
 
-- `status-default` lists the four agent profiles, the defaults and the roots.
+- `status-default` lists every agent profile, the defaults and the roots.
 - `status-signed-out` reports a CLI that is installed but not signed in.
 - `status-writable` shows the writable roots when they are configured.
 - `status-worktrees` shows the worktree repositories and each agent's concurrency.

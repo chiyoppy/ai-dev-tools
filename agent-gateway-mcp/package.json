@@ -1,7 +1,7 @@
 {
   "name": "agent-gateway-mcp",
-  "version": "0.5.0",
-  "description": "Local stdio MCP gateway for Codex and Antigravity CLI agents.",
+  "version": "0.6.0",
+  "description": "Local stdio MCP gateway for Codex and Antigravity CLI agents, the OpenAI, Gemini and Claude APIs, and a local model in Ollama.",
   "type": "module",
   "license": "MIT",
   "private": true,
@@ -13,7 +13,7 @@
     "schema"
   ],
   "engines": {
-    "node": ">=20.11"
+    "node": ">=22"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
@@ -25,7 +25,10 @@
     "inspect": "npx @modelcontextprotocol/inspector node dist/index.js"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
+    "@google/genai": "^3.9.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "openai": "^7.74.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

@@ -9,17 +9,19 @@ import { resolveRoots } from "./pathGuard.js";
 import { runDelegate } from "./delegate.js";
 import { REVIEW_KINDS } from "./prompt.js";
 import { EFFORTS, MODEL_ID, PERMISSIONS } from "./adapters/types.js";
-import { AGENT_IDS, AgentRegistry, REVIEW_AGENT_IDS } from "./registry.js";
+import { AGENT_IDS, AgentRegistry, REVIEW_AGENT_IDS, type ApiProviders } from "./registry.js";
 import { CrossReviewOutputShape, REVIEWERS } from "./schema.js";
 import { Redactor } from "./secrets.js";
 
-export const VERSION = "0.5.0";
+export const VERSION = "0.6.0";
 
 type ToolExtra = RequestHandlerExtra<ServerRequest, ServerNotification>;
 
 export interface ServerOptions {
   config: Config;
   env?: NodeJS.ProcessEnv;
+  /** Replaces the vendor clients of the API agents (tests). */
+  apiProviders?: ApiProviders;
 }
 
 export async function createServer(opts: ServerOptions): Promise<{ server: McpServer; deps: Deps }> {
@@ -37,7 +39,7 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
 
   const writableRoots = await resolveRoots(opts.config.writableRoots);
   const worktreeRepos = await resolveRoots(opts.config.worktreeRepos);
-  const registry = new AgentRegistry(opts.config, env);
+  const registry = new AgentRegistry(opts.config, env, opts.apiProviders);
   const deniedPaths = [...new Set((await Promise.all(opts.config.deniedPaths.map(async (entry) =>
     [entry, await fs.realpath(entry).catch(() => entry)]))).flat())];
   const git = { bin: opts.config.gitBin, env };
@@ -45,10 +47,10 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
 
   const server = new McpServer({ name: "agent-gateway-mcp", version: VERSION });
   const agentsParam = z.array(z.enum(REVIEW_AGENT_IDS)).min(1).max(REVIEW_AGENT_IDS.length).optional()
-    .describe("Which agents to ask. Default: codex and antigravity. local (a Qwen model in Ollama on this machine) runs only when named here; name it only when the user explicitly asks for the local model, and alone unless they also want the others.");
+    .describe('Agent profiles. Default: the CLI pair codex and antigravity (status lists defaultReview). The API agents openai-api, gemini-api and claude-api join only when listed here, and only once their API key is set (status shows which are ready). local (a Qwen model in Ollama on this machine) also runs only when named here; name it only when the user explicitly asks for the local model, and alone unless they also want the others.');
   const modelParam = z.string().regex(MODEL_ID, "A model id: letters, digits, dot, colon, slash, hyphen, underscore.");
-  const modelsParam = z.object({ codex: modelParam.optional(), antigravity: modelParam.optional(), local: modelParam.optional() }).strict().optional()
-    .describe('Model per agent for this call only, e.g. {"codex":"gpt-6.2-sol"}. Without it each agent uses the model status lists. For antigravity and local the id must be one status lists under models.');
+  const modelsParam = z.object(Object.fromEntries(REVIEW_AGENT_IDS.map((id) => [id, modelParam.optional()])) as Record<(typeof REVIEW_AGENT_IDS)[number], z.ZodOptional<typeof modelParam>>).strict().optional()
+    .describe('Model per agent for this call only, e.g. {"codex":"gpt-6.2-sol","claude-api":"claude-sonnet-5-5"}. Without it each agent uses the model status lists. For antigravity and local the id must be one status lists under models; for an API agent, any model id that vendor\'s API accepts.');
   const result = (value: Record<string, unknown>) => {
     const safe = redactor.redactDeep(value);
     return { content: [{ type: "text" as const, text: JSON.stringify(safe, null, 2) }], structuredContent: safe };
@@ -64,7 +66,7 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
     .min(1)
     .max(REVIEWERS.length)
     .optional()
-    .describe('Which reviewers to ask. Default: ["codex", "gemini"]. "local" only when the user asks for the local model.');
+    .describe('Legacy selector for the CLI pair. Default: both ["codex", "gemini"]. Use agents to include the API agents or the local model.');
   const timeoutParam = z
     .number()
     .int()
@@ -123,7 +125,7 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
     {
       title: "Cross-review code with Codex and Gemini",
       description:
-        "Ask Codex (OpenAI) and Gemini (Google) to review the same code in parallel. Both run read-only and return findings in one shared schema (severity, file, line, title, message, suggestion), plus a comparison of where they agree and differ. If one reviewer fails or times out, the other's result is still returned and the failed one has status and error set. A model on this machine (agents: [\"local\"]) can review too, only when the user explicitly asks for the local model; the comparison covers Codex and Gemini only.",
+        "Ask Codex (OpenAI) and Gemini (Google) to review the same code in parallel; add the API agents (openai-api, gemini-api, claude-api) through agents. All run read-only and return findings in one shared schema (severity, file, line, title, message, suggestion). comparison shows where codex and gemini agree; consensus groups the findings of every reviewer that succeeded. If one reviewer fails or times out, the others' results are still returned and the failed one has status and error set. A model on this machine (agents: [\"local\"]) can review too, only when the user explicitly asks for the local model.",
       inputSchema: {
         paths: pathsParam,
         kind: z
@@ -167,7 +169,7 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
     {
       title: "Have Codex and Gemini verify an analysis",
       description:
-        "Give Codex and Gemini your own analysis (a review, a bug diagnosis, a proposed fix) together with the code, and get independent verdicts. Findings list what they think is wrong or missing in the analysis, in the same schema as review.",
+        "Give Codex and Gemini (or the agents you list, API agents included) your own analysis (a review, a bug diagnosis, a proposed fix) together with the code, and get independent verdicts. Findings list what they think is wrong or missing in the analysis, in the same schema as review.",
       inputSchema: {
         claim: z.string().trim().min(1).max(50_000).describe("The analysis or conclusion to verify."),
         paths: pathsParam.optional(),
@@ -208,9 +210,9 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
       inputSchema: {
         task: z.string().trim().min(1).max(50_000),
         agent: z.enum(AGENT_IDS).optional()
-          .describe('Which CLI and plan runs the task: codex (default, OpenAI), antigravity (Google plan, Gemini by default), antigravity-opus (Google plan, Claude Opus by default) or local (Qwen in Ollama on this machine, no plan and no data sent out, slow). Use local only when the user explicitly asks for the local model.'),
+          .describe('Which agent runs the task: codex (default, OpenAI via the ChatGPT plan), antigravity (Google plan, Gemini by default), antigravity-opus (Google plan, Claude Opus by default), an API agent billed to its API key: openai-api (OPENAI_API_KEY), gemini-api (GEMINI_API_KEY) or claude-api (ANTHROPIC_API_KEY). API agents have no tools: read-only only, with context through paths. Or local: Qwen in Ollama on this machine, no plan and no data sent out, slow; use it only when the user explicitly asks for the local model.'),
         model: modelParam.optional()
-          .describe("Model for this task only, in place of the agent's default. For the antigravity agents and local it must be one of the ids status lists under models (for antigravity, any vendor the plan offers); for codex, a model the ChatGPT plan offers."),
+          .describe("Model for this task only, in place of the agent's default. For the antigravity agents and local it must be one of the ids status lists under models (for antigravity, any vendor the plan offers); for codex, a model the ChatGPT plan offers; for an API agent, a model id of that vendor's API."),
         effort: z.enum(EFFORTS).optional()
           .describe("Reasoning effort for this task only. Antigravity ids that end in -low, -medium or -high already fix it. For local, low turns thinking off."),
         permission: z.enum(PERMISSIONS).optional(),
@@ -234,7 +236,7 @@ export async function createServer(opts: ServerOptions): Promise<{ server: McpSe
     name,
     {
       title: "Check agent profiles and CLI setup",
-      description: "Lists configured agents, model and effort, supported permissions, how many tasks each runs at once, sign-in checks, the roots that may be read, and where write delegation is allowed.",
+      description: "Lists agents (CLI and API-key backends), model and effort, supported permissions, how many tasks each runs at once, sign-in checks, the roots that may be read, and where write delegation is allowed.",
       inputSchema: {},
       annotations: { readOnlyHint: true, openWorldHint: true },
     },

@@ -80,9 +80,11 @@ async function check(home) {
     ];
     let ok = status.allowedRoots.length > 0;
     for (const agent of status.agents) {
-      // An optional agent (the local model) runs only when asked for, so setup does not depend on it.
-      ok &&= agent.connection.ok || agent.optional === true;
-      lines.push(`  ${agent.id.padEnd(18)}${agent.connection.ok ? "ok " : agent.optional ? "not running (optional) " : "NOT READY "} ${agent.model}, ${agent.permissions.join(" + ")}, up to ${agent.maxConcurrency} at once. ${agent.connection.detail}`);
+      // An optional agent (an API backend without its key, the local model without Ollama) being off is not a setup failure.
+      const off = agent.optional && agent.connection.authentication === "unavailable";
+      if (!off) ok &&= agent.connection.ok;
+      const state = agent.connection.ok ? "ok " : off ? "off " : "NOT READY ";
+      lines.push(`  ${agent.id.padEnd(18)}${state} ${agent.model}, ${agent.permissions.join(" + ")}, up to ${agent.maxConcurrency} at once. ${agent.connection.detail}`);
     }
     console.log(lines.join("\n"));
     process.exitCode = ok ? 0 : 3;

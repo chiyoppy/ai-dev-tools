@@ -2,8 +2,14 @@ import { z } from "zod";
 
 export const SEVERITIES = ["critical", "high", "medium", "low", "info"] as const;
 export const VERDICTS = ["approve", "comment", "request_changes"] as const;
-export const REVIEWERS = ["codex", "gemini", "local"] as const;
-export type ReviewerName = (typeof REVIEWERS)[number];
+/** The two CLI reviewer slots; also what the legacy `reviewers` selector accepts. */
+export const REVIEWERS = ["codex", "gemini"] as const;
+export type LegacyReviewerName = (typeof REVIEWERS)[number];
+/** Agents that call a vendor's API with an API key; each is its own reviewer slot. */
+export const API_AGENT_IDS = ["openai-api", "gemini-api", "claude-api"] as const;
+export type ApiAgentId = (typeof API_AGENT_IDS)[number];
+export const REVIEWER_NAMES = [...REVIEWERS, ...API_AGENT_IDS, "local"] as const;
+export type ReviewerName = (typeof REVIEWER_NAMES)[number];
 
 /**
  * What each reviewer model must return. Kept to the subset of JSON Schema that
@@ -58,7 +64,7 @@ export type ModelOutput = z.infer<typeof ModelOutputSchema>;
 
 /** Normalized per-reviewer result returned to Claude. Same shape for every reviewer. */
 export const ReviewerResultSchema = z.object({
-  reviewer: z.enum(REVIEWERS),
+  reviewer: z.enum(REVIEWER_NAMES),
   status: z.enum(["ok", "error", "timeout", "skipped"]),
   durationMs: z.number(),
   model: z.string().nullable(),
@@ -88,9 +94,29 @@ export const ComparisonSchema = z.object({
 });
 export type Comparison = z.infer<typeof ComparisonSchema>;
 
+/**
+ * Agreement across any number of reviewers. comparison above covers only the codex/gemini pair;
+ * this one is filled whenever two or more reviewers (of any kind) succeeded.
+ */
+export const ConsensusSchema = z.object({
+  /** One entry per issue, with every reviewer that reported it; most-reported first. */
+  issues: z.array(z.object({
+    file: z.string(),
+    line: z.number().int().nullable(),
+    title: z.string(),
+    severity: z.enum(SEVERITIES),
+    reviewers: z.array(z.enum(REVIEWER_NAMES)),
+    findings: z.array(FindingSchema),
+  })),
+  verdicts: z.record(z.string(), z.enum(VERDICTS).nullable()),
+  agree: z.boolean(),
+});
+export type Consensus = z.infer<typeof ConsensusSchema>;
+
 export const CrossReviewOutputShape = {
   results: z.array(ReviewerResultSchema),
   comparison: ComparisonSchema.nullable(),
+  consensus: ConsensusSchema.nullable(),
   files: z.array(z.string()),
   skipped: z.array(z.object({ path: z.string(), reason: z.string() })),
   /** Present when the diff came from diffRef: the checkout and the commits it was taken between. */
